@@ -492,7 +492,10 @@
         // Determine pathway status: active, inactive, or interrupted
         let status = "inactive";
         if (nearestDist <= maxConnectDist) {
-          if (nearest.isCenter) {
+          if (Dampeners.isLinkDamped(node.x, node.y, attachX, attachY)) {
+            status = "interrupted";
+            interruptedCount += 1;
+          } else if (nearest.isCenter) {
             status = "active";
             activeCount += 1;
           } else if (node.polarity !== nearest.polarity) {
@@ -610,6 +613,42 @@
   };
 
   // ---------------------------------------------------------------------------
+  // Acoustic Dampeners Module — Off-Beat Timing & Temporary Interruptions
+  // ---------------------------------------------------------------------------
+  const Dampeners = {
+    update(dt) {
+      const speedScale = 1 + (state.level - 1) * 0.12;
+      for (const d of state.environment.dampeners) {
+        const wasActive = d.active;
+        const cycle = (state.elapsedTime * speedScale + d.phase) % d.period;
+        const activeStart = d.period - d.activeDuration;
+
+        d.active = cycle >= activeStart;
+        d.charge = d.active ? 1 : Physics.clamp(cycle / activeStart, 0, 1);
+
+        // Play subtle muted thud when dampener engages
+        if (!wasActive && d.active && state.mode === GAME_STATE.PLAYING) {
+          MenuUI.playUiTone(146.83);
+        }
+      }
+    },
+
+    isLinkDamped(x1, y1, x2, y2) {
+      const mx = (x1 + x2) * 0.5;
+      const my = (y1 + y2) * 0.5;
+      const influenceRadius = Math.max(95, state.environment.bounds.r * 0.36);
+
+      for (const d of state.environment.dampeners) {
+        if (!d.active) continue;
+        if (Math.hypot(mx - d.x, my - d.y) <= influenceRadius) {
+          return true;
+        }
+      }
+      return false;
+    },
+  };
+
+  // ---------------------------------------------------------------------------
   // Gameplay Module
   // ---------------------------------------------------------------------------
   const Gameplay = {
@@ -661,6 +700,7 @@
       if (state.mode !== GAME_STATE.PLAYING) return;
 
       Physics.update(dt);
+      Dampeners.update(dt);
       Network.update(dt);
       ChargeRules.update(dt);
 
@@ -775,14 +815,14 @@
         },
       ];
 
-      // Acoustic dampeners (angled metallic sound-absorbing baffles)
+      // Acoustic dampeners (angled metallic sound-absorbing baffles with off-beat timing)
       state.environment.dampeners = [
-        { x: cx - arenaR * 1.32, y: cy - arenaR * 0.42, w: 14, h: arenaR * 0.56, angle: 0.14 },
-        { x: cx + arenaR * 1.32, y: cy - arenaR * 0.42, w: 14, h: arenaR * 0.56, angle: -0.14 },
-        { x: cx - arenaR * 1.32, y: cy + arenaR * 0.42, w: 14, h: arenaR * 0.56, angle: -0.14 },
-        { x: cx + arenaR * 1.32, y: cy + arenaR * 0.42, w: 14, h: arenaR * 0.56, angle: 0.14 },
-        { x: b.x + b.w * 0.5, y: cy - arenaR * 1.02, w: arenaR * 0.46, h: 10, angle: 0 },
-        { x: b.x + b.w * 0.5, y: cy + arenaR * 1.02, w: arenaR * 0.46, h: 10, angle: 0 },
+        { x: cx - arenaR * 1.32, y: cy - arenaR * 0.42, w: 14, h: arenaR * 0.56, angle: 0.14, period: 4.8, phase: 0.0, activeDuration: 1.4, charge: 0, active: false },
+        { x: cx + arenaR * 1.32, y: cy - arenaR * 0.42, w: 14, h: arenaR * 0.56, angle: -0.14, period: 5.2, phase: 1.3, activeDuration: 1.4, charge: 0, active: false },
+        { x: cx - arenaR * 1.32, y: cy + arenaR * 0.42, w: 14, h: arenaR * 0.56, angle: -0.14, period: 4.6, phase: 2.6, activeDuration: 1.3, charge: 0, active: false },
+        { x: cx + arenaR * 1.32, y: cy + arenaR * 0.42, w: 14, h: arenaR * 0.56, angle: 0.14, period: 5.5, phase: 3.4, activeDuration: 1.5, charge: 0, active: false },
+        { x: b.x + b.w * 0.5, y: cy - arenaR * 1.02, w: arenaR * 0.46, h: 10, angle: 0, period: 6.0, phase: 0.8, activeDuration: 1.5, charge: 0, active: false },
+        { x: b.x + b.w * 0.5, y: cy + arenaR * 1.02, w: arenaR * 0.46, h: 10, angle: 0, period: 6.0, phase: 3.8, activeDuration: 1.5, charge: 0, active: false },
       ];
     },
   };
@@ -1344,22 +1384,55 @@
         ctx.translate(d.x, d.y);
         ctx.rotate(d.angle);
 
+        const isActive = Boolean(d.active);
+        const charge = d.charge || 0;
+        const borderColor = isActive
+          ? CONFIG.COLORS.danger
+          : charge > 0.78
+            ? CONFIG.COLORS.amberLight
+            : "rgba(148, 163, 184, 0.35)";
+
+        // Active interruption pulse halo
+        if (isActive) {
+          const pulse = 10 + Math.sin(state.elapsedTime * 16) * 4;
+          ctx.strokeStyle = "rgba(239, 68, 68, 0.35)";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.roundRect(-d.w / 2 - pulse, -d.h / 2 - pulse, d.w + pulse * 2, d.h + pulse * 2, 10);
+          ctx.stroke();
+        }
+
         // Shadow & dark metallic housing
-        ctx.shadowColor = "rgba(0, 0, 0, 0.7)";
-        ctx.shadowBlur = 12;
-        ctx.fillStyle = "#1e293b";
-        ctx.strokeStyle = "rgba(148, 163, 184, 0.35)";
-        ctx.lineWidth = 1.5;
+        ctx.shadowColor = isActive ? CONFIG.COLORS.danger : "rgba(0, 0, 0, 0.7)";
+        ctx.shadowBlur = isActive ? 18 : 12;
+        ctx.fillStyle = isActive ? "#2a1215" : "#1e293b";
+        ctx.strokeStyle = borderColor;
+        ctx.lineWidth = isActive ? 2.2 : 1.5;
         ctx.beginPath();
         ctx.roundRect(-d.w / 2, -d.h / 2, d.w, d.h, 5);
         ctx.fill();
         ctx.stroke();
         ctx.shadowBlur = 0;
 
-        // Inner acoustic baffle ribs
-        ctx.strokeStyle = "rgba(56, 189, 248, 0.25)";
-        ctx.lineWidth = 1;
+        // Inner timing charge bar
         const isVertical = d.h > d.w;
+        const fillColor = isActive
+          ? CONFIG.COLORS.danger
+          : charge > 0.78
+            ? CONFIG.COLORS.amberLight
+            : "rgba(56, 189, 248, 0.55)";
+        ctx.fillStyle = fillColor;
+        if (isVertical) {
+          const fillH = Math.max(0, (d.h - 6) * charge);
+          ctx.fillRect(-d.w * 0.25, d.h / 2 - 3 - fillH, d.w * 0.5, fillH);
+        } else {
+          const fillW = Math.max(0, (d.w - 6) * charge);
+          ctx.fillRect(-d.w / 2 + 3, -d.h * 0.25, fillW, d.h * 0.5);
+        }
+
+        // Inner acoustic baffle ribs
+        ctx.strokeStyle = isActive ? "rgba(254, 202, 202, 0.45)" : "rgba(56, 189, 248, 0.25)";
+        ctx.lineWidth = 1;
         const ribs = 5;
         for (let i = 1; i < ribs; i += 1) {
           const frac = i / ribs - 0.5;
