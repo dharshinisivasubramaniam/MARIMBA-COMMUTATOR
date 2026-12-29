@@ -81,6 +81,14 @@
     // Electrical network links (computed each frame)
     networkLinks: [],
 
+    // Objective tracking (e.g. sustain continuous valid current)
+    objective: {
+      holdTime: 0,
+      targetHoldTime: 5.0,
+      minFlow: 0.6,
+      minStability: 0.72,
+      active: false,
+    },
     // Charge collision / validation warnings
     warnings: {
       message: "",
@@ -155,7 +163,12 @@
     state.currentFlow = CONFIG.BASE_CURRENT_FLOW;
     state.circuitStability = 1.0;
     state.networkLinks = [];
+    state.objective.holdTime = 0;
+    state.objective.active = false;
     state.rotorAngle = 0;
+    if (state.width && state.height) {
+      Environment.build();
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -708,6 +721,31 @@
       if (state.currentFlow > 0.2) {
         state.score += state.currentFlow * state.circuitStability * dt * 12;
       }
+
+      // Objective tracking: sustain valid continuous current to complete the level
+      const hasConflict = state.warnings.conflictIndices.size > 0;
+      const meetsTarget =
+        !hasConflict &&
+        state.currentFlow >= state.objective.minFlow &&
+        state.circuitStability >= state.objective.minStability;
+
+      state.objective.active = meetsTarget;
+      if (meetsTarget) {
+        state.objective.holdTime += dt;
+        if (state.objective.holdTime >= state.objective.targetHoldTime) {
+          MenuUI.playUiTone(659.25);
+          state.score += 250 * state.level;
+          state.objective.holdTime = 0;
+          if (state.level >= CONFIG.MAX_LEVEL) {
+            setMode(GAME_STATE.VICTORY);
+          } else {
+            state.level += 1;
+            Environment.build();
+          }
+        }
+      } else {
+        state.objective.holdTime = Math.max(0, state.objective.holdTime - dt * 0.6);
+      }
     },
   };
 
@@ -776,16 +814,26 @@
       const sideMinY = cy - arenaR * 0.52;
       const sideMaxY = cy + arenaR * 0.52;
 
-      state.environment.nodes = [
-        { x: cx - arenaR * 0.92, y: cy - arenaR * 0.86, railId: "top", polarity: 1, radius: 13, movable: true, axis: "x", min: railMinX, max: railMaxX },
-        { x: cx, y: cy - arenaR * 0.86, railId: "top", polarity: -1, radius: 15, movable: true, axis: "x", min: railMinX, max: railMaxX },
-        { x: cx + arenaR * 0.92, y: cy - arenaR * 0.86, railId: "top", polarity: 1, radius: 13, movable: true, axis: "x", min: railMinX, max: railMaxX },
-        { x: cx - arenaR * 0.92, y: cy + arenaR * 0.86, railId: "bottom", polarity: -1, radius: 13, movable: true, axis: "x", min: railMinX, max: railMaxX },
-        { x: cx, y: cy + arenaR * 0.86, railId: "bottom", polarity: 1, radius: 15, movable: true, axis: "x", min: railMinX, max: railMaxX },
-        { x: cx + arenaR * 0.92, y: cy + arenaR * 0.86, railId: "bottom", polarity: -1, radius: 13, movable: true, axis: "x", min: railMinX, max: railMaxX },
-        { x: cx - arenaR * 1.05, y: cy, railId: "left", polarity: 1, radius: 14, movable: true, axis: "y", min: sideMinY, max: sideMaxY },
-        { x: cx + arenaR * 1.05, y: cy, railId: "right", polarity: -1, radius: 14, movable: true, axis: "y", min: sideMinY, max: sideMaxY },
-      ];
+      if (state.level === 1) {
+        // Level 1: Basic Circuit — 4 limited charged nodes for a clean introductory layout
+        state.environment.nodes = [
+          { x: cx - arenaR * 0.68, y: cy - arenaR * 0.86, railId: "top", polarity: 1, radius: 15, movable: true, axis: "x", min: railMinX, max: railMaxX },
+          { x: cx + arenaR * 0.68, y: cy - arenaR * 0.86, railId: "top", polarity: -1, radius: 15, movable: true, axis: "x", min: railMinX, max: railMaxX },
+          { x: cx - arenaR * 0.68, y: cy + arenaR * 0.86, railId: "bottom", polarity: -1, radius: 15, movable: true, axis: "x", min: railMinX, max: railMaxX },
+          { x: cx + arenaR * 0.68, y: cy + arenaR * 0.86, railId: "bottom", polarity: 1, radius: 15, movable: true, axis: "x", min: railMinX, max: railMaxX },
+        ];
+      } else {
+        state.environment.nodes = [
+          { x: cx - arenaR * 0.92, y: cy - arenaR * 0.86, railId: "top", polarity: 1, radius: 13, movable: true, axis: "x", min: railMinX, max: railMaxX },
+          { x: cx, y: cy - arenaR * 0.86, railId: "top", polarity: -1, radius: 15, movable: true, axis: "x", min: railMinX, max: railMaxX },
+          { x: cx + arenaR * 0.92, y: cy - arenaR * 0.86, railId: "top", polarity: 1, radius: 13, movable: true, axis: "x", min: railMinX, max: railMaxX },
+          { x: cx - arenaR * 0.92, y: cy + arenaR * 0.86, railId: "bottom", polarity: -1, radius: 13, movable: true, axis: "x", min: railMinX, max: railMaxX },
+          { x: cx, y: cy + arenaR * 0.86, railId: "bottom", polarity: 1, radius: 15, movable: true, axis: "x", min: railMinX, max: railMaxX },
+          { x: cx + arenaR * 0.92, y: cy + arenaR * 0.86, railId: "bottom", polarity: -1, radius: 13, movable: true, axis: "x", min: railMinX, max: railMaxX },
+          { x: cx - arenaR * 1.05, y: cy, railId: "left", polarity: 1, radius: 14, movable: true, axis: "y", min: sideMinY, max: sideMaxY },
+          { x: cx + arenaR * 1.05, y: cy, railId: "right", polarity: -1, radius: 14, movable: true, axis: "y", min: sideMinY, max: sideMaxY },
+        ];
+      }
 
       // Secondary rotating commutators flanking the main center commutator
       state.environment.commutators = [
@@ -1196,6 +1244,56 @@
       ctx.fillStyle = CONFIG.COLORS.muted;
       ctx.font = "500 11px ui-monospace, SFMono-Regular, Menlo, monospace";
       ctx.fillText(`${Math.round(state.fps)} FPS`, state.width - 20, 40);
+
+      // Bottom-center objective tracker & Level 1 beginner instructions
+      const objW = Math.min(state.width - 40, 380);
+      const objX = (state.width - objW) / 2;
+      const objY = state.height - 64;
+      const progress = Physics.clamp(state.objective.holdTime / state.objective.targetHoldTime, 0, 1);
+
+      ctx.fillStyle = "rgba(15, 23, 42, 0.78)";
+      ctx.strokeStyle = state.objective.active ? CONFIG.COLORS.electricBlue : CONFIG.COLORS.border;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(objX, objY, objW, 46, 10);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.fillStyle = state.objective.active ? CONFIG.COLORS.electricBlue : CONFIG.COLORS.amberLight;
+      ctx.font = "600 11px ui-monospace, SFMono-Regular, Menlo, monospace";
+      const objLabel =
+        state.level === 1
+          ? "LVL 1: BASIC CIRCUIT — SUSTAIN FLOW >= 60% & STAB >= 72%"
+          : `OBJECTIVE: SUSTAIN CIRCUIT (${Math.round(progress * 100)}%)`;
+      ctx.fillText(objLabel, state.width / 2, objY + 8);
+
+      // Objective progress bar
+      const barW = objW - 36;
+      const barX = objX + 18;
+      const barY = objY + 26;
+      ctx.fillStyle = "rgba(148, 163, 184, 0.2)";
+      ctx.beginPath();
+      ctx.roundRect(barX, barY, barW, 8, 4);
+      ctx.fill();
+
+      if (progress > 0) {
+        ctx.fillStyle = state.objective.active ? CONFIG.COLORS.electricBlue : CONFIG.COLORS.amber;
+        ctx.beginPath();
+        ctx.roundRect(barX, barY, barW * progress, 8, 4);
+        ctx.fill();
+      }
+
+      if (state.level === 1) {
+        ctx.fillStyle = CONFIG.COLORS.muted;
+        ctx.font = "500 11px system-ui, -apple-system, sans-serif";
+        ctx.fillText(
+          "Drag nodes along rails • Tab to select • Space to flip +/− • Avoid same-charge collisions",
+          state.width / 2,
+          objY - 18
+        );
+      }
 
       // Transient charge collision warning banner
       if (state.warnings.timer > 0 && state.warnings.message) {
