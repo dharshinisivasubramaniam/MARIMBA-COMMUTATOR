@@ -105,6 +105,9 @@
       pointerDown: false,
       pointerX: 0,
       pointerY: 0,
+      hoveredNodeIndex: -1,
+      selectedNodeIndex: -1,
+      draggingNodeIndex: -1,
     },
   };
 
@@ -140,6 +143,7 @@
       state.canvas.addEventListener("pointerdown", Input.onPointerDown);
       window.addEventListener("pointermove", Input.onPointerMove);
       window.addEventListener("pointerup", Input.onPointerUp);
+      window.addEventListener("pointercancel", Input.onPointerUp);
     },
 
     destroy() {
@@ -148,13 +152,61 @@
       state.canvas.removeEventListener("pointerdown", Input.onPointerDown);
       window.removeEventListener("pointermove", Input.onPointerMove);
       window.removeEventListener("pointerup", Input.onPointerUp);
+      window.removeEventListener("pointercancel", Input.onPointerUp);
+    },
+
+    getCanvasPoint(event) {
+      const rect = state.canvas.getBoundingClientRect();
+      return {
+        x: event.clientX - rect.left,
+        y: event.clientY - rect.top,
+      };
+    },
+
+    findNodeAt(x, y) {
+      const nodes = state.environment.nodes;
+      for (let i = nodes.length - 1; i >= 0; i -= 1) {
+        const node = nodes[i];
+        const dx = x - node.x;
+        const dy = y - node.y;
+        const hitRadius = node.radius + 10;
+        if (dx * dx + dy * dy <= hitRadius * hitRadius) {
+          return i;
+        }
+      }
+      return -1;
+    },
+
+    moveNodeTo(index, targetX, targetY) {
+      const node = state.environment.nodes[index];
+      if (!node || !node.movable) return;
+
+      if (node.axis === "x") {
+        node.x = Physics.clamp(targetX, node.min, node.max);
+      } else if (node.axis === "y") {
+        node.y = Physics.clamp(targetY, node.min, node.max);
+      }
+    },
+
+    updateCursor() {
+      if (state.mode !== GAME_STATE.PLAYING) {
+        state.canvas.style.cursor = "default";
+        return;
+      }
+      if (state.input.draggingNodeIndex >= 0) {
+        state.canvas.style.cursor = "grabbing";
+      } else if (state.input.hoveredNodeIndex >= 0) {
+        state.canvas.style.cursor = "grab";
+      } else {
+        state.canvas.style.cursor = "default";
+      }
     },
 
     onKeyDown(event) {
       const code = event.code;
       state.input.keys.add(code);
 
-      if (code === "Space" || code === "ArrowUp" || code === "ArrowDown") {
+      if (code === "Space" || code === "ArrowUp" || code === "ArrowDown" || code === "Tab") {
         event.preventDefault();
       }
 
@@ -185,6 +237,35 @@
         (code === "Enter" || code === "KeyR")
       ) {
         Gameplay.restartGame();
+        return;
+      }
+
+      // Active gameplay node controls
+      if (state.mode === GAME_STATE.PLAYING) {
+        const nodes = state.environment.nodes;
+        if (code === "Tab" && nodes.length > 0) {
+          const next = (state.input.selectedNodeIndex + 1) % nodes.length;
+          state.input.selectedNodeIndex = next;
+          MenuUI.playUiTone(330 + next * 32);
+          return;
+        }
+
+        const sel = state.input.selectedNodeIndex;
+        if (sel >= 0 && nodes[sel]) {
+          const node = nodes[sel];
+          if (code === "Space") {
+            node.polarity *= -1;
+            MenuUI.playUiTone(node.polarity > 0 ? 523.25 : 349.23);
+          } else if (code === "ArrowUp" || code === "KeyW") {
+            Input.moveNodeTo(sel, node.x, node.y - 16);
+          } else if (code === "ArrowDown" || code === "KeyS") {
+            Input.moveNodeTo(sel, node.x, node.y + 16);
+          } else if (code === "KeyQ" || code === "BracketLeft") {
+            Input.moveNodeTo(sel, node.x - 18, node.y);
+          } else if (code === "KeyE" || code === "BracketRight") {
+            Input.moveNodeTo(sel, node.x + 18, node.y);
+          }
+        }
       }
     },
 
@@ -193,9 +274,22 @@
     },
 
     onPointerDown(event) {
+      const { x, y } = Input.getCanvasPoint(event);
       state.input.pointerDown = true;
-      state.input.pointerX = event.clientX;
-      state.input.pointerY = event.clientY;
+      state.input.pointerX = x;
+      state.input.pointerY = y;
+
+      if (state.mode === GAME_STATE.PLAYING) {
+        const hitIndex = Input.findNodeAt(x, y);
+        state.input.selectedNodeIndex = hitIndex;
+        state.input.draggingNodeIndex = hitIndex;
+        if (hitIndex >= 0) {
+          const node = state.environment.nodes[hitIndex];
+          MenuUI.playUiTone(node.polarity > 0 ? 493.88 : 329.63);
+        }
+        Input.updateCursor();
+        return;
+      }
 
       if (state.mode === GAME_STATE.VICTORY || state.mode === GAME_STATE.GAME_OVER) {
         Gameplay.startGame();
@@ -205,12 +299,28 @@
     },
 
     onPointerMove(event) {
-      state.input.pointerX = event.clientX;
-      state.input.pointerY = event.clientY;
+      const { x, y } = Input.getCanvasPoint(event);
+      state.input.pointerX = x;
+      state.input.pointerY = y;
+
+      if (state.mode !== GAME_STATE.PLAYING) {
+        state.input.hoveredNodeIndex = -1;
+        Input.updateCursor();
+        return;
+      }
+
+      if (state.input.draggingNodeIndex >= 0) {
+        Input.moveNodeTo(state.input.draggingNodeIndex, x, y);
+      } else {
+        state.input.hoveredNodeIndex = Input.findNodeAt(x, y);
+      }
+      Input.updateCursor();
     },
 
     onPointerUp() {
       state.input.pointerDown = false;
+      state.input.draggingNodeIndex = -1;
+      Input.updateCursor();
     },
 
     isPressed(...codes) {
@@ -391,16 +501,21 @@
         },
       ];
 
-      // Charged nodes along the rails and arena perimeter
+      // Charged nodes along the rails and arena perimeter (movable along their rail axis)
+      const railMinX = cx - arenaR * 1.18;
+      const railMaxX = cx + arenaR * 1.18;
+      const sideMinY = cy - arenaR * 0.52;
+      const sideMaxY = cy + arenaR * 0.52;
+
       state.environment.nodes = [
-        { x: cx - arenaR * 0.92, y: cy - arenaR * 0.86, polarity: 1, radius: 13 },
-        { x: cx, y: cy - arenaR * 0.86, polarity: 1, radius: 15 },
-        { x: cx + arenaR * 0.92, y: cy - arenaR * 0.86, polarity: -1, radius: 13 },
-        { x: cx - arenaR * 0.92, y: cy + arenaR * 0.86, polarity: -1, radius: 13 },
-        { x: cx, y: cy + arenaR * 0.86, polarity: -1, radius: 15 },
-        { x: cx + arenaR * 0.92, y: cy + arenaR * 0.86, polarity: 1, radius: 13 },
-        { x: cx - arenaR * 1.05, y: cy, polarity: 1, radius: 14 },
-        { x: cx + arenaR * 1.05, y: cy, polarity: -1, radius: 14 },
+        { x: cx - arenaR * 0.92, y: cy - arenaR * 0.86, polarity: 1, radius: 13, movable: true, axis: "x", min: railMinX, max: railMaxX },
+        { x: cx, y: cy - arenaR * 0.86, polarity: 1, radius: 15, movable: true, axis: "x", min: railMinX, max: railMaxX },
+        { x: cx + arenaR * 0.92, y: cy - arenaR * 0.86, polarity: -1, radius: 13, movable: true, axis: "x", min: railMinX, max: railMaxX },
+        { x: cx - arenaR * 0.92, y: cy + arenaR * 0.86, polarity: -1, radius: 13, movable: true, axis: "x", min: railMinX, max: railMaxX },
+        { x: cx, y: cy + arenaR * 0.86, polarity: -1, radius: 15, movable: true, axis: "x", min: railMinX, max: railMaxX },
+        { x: cx + arenaR * 0.92, y: cy + arenaR * 0.86, polarity: 1, radius: 13, movable: true, axis: "x", min: railMinX, max: railMaxX },
+        { x: cx - arenaR * 1.05, y: cy, polarity: 1, radius: 14, movable: true, axis: "y", min: sideMinY, max: sideMaxY },
+        { x: cx + arenaR * 1.05, y: cy, polarity: -1, radius: 14, movable: true, axis: "y", min: sideMinY, max: sideMaxY },
       ];
 
       // Secondary rotating commutators flanking the main center commutator
@@ -948,12 +1063,36 @@
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
 
-      for (const node of state.environment.nodes) {
+      const nodes = state.environment.nodes;
+      for (let i = 0; i < nodes.length; i += 1) {
+        const node = nodes[i];
         const isPos = node.polarity > 0;
+        const isSelected = state.mode === GAME_STATE.PLAYING && i === state.input.selectedNodeIndex;
+        const isHovered = state.mode === GAME_STATE.PLAYING && i === state.input.hoveredNodeIndex;
+        const isDragging = state.mode === GAME_STATE.PLAYING && i === state.input.draggingNodeIndex;
+
         const glow = isPos ? CONFIG.COLORS.amber : CONFIG.COLORS.electricBlue;
         const fill = isPos ? "rgba(245, 158, 11, 0.22)" : "rgba(56, 189, 248, 0.22)";
         const stroke = isPos ? CONFIG.COLORS.amberLight : CONFIG.COLORS.electricBlue;
         const pulse = Math.sin(state.elapsedTime * 3 + node.x * 0.02) * 2;
+
+        // Show valid movement rail guide for selected or dragged node
+        if ((isSelected || isDragging) && node.movable) {
+          ctx.save();
+          ctx.setLineDash([6, 6]);
+          ctx.strokeStyle = isPos ? "rgba(251, 191, 36, 0.55)" : "rgba(56, 189, 248, 0.55)";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          if (node.axis === "x") {
+            ctx.moveTo(node.min, node.y);
+            ctx.lineTo(node.max, node.y);
+          } else {
+            ctx.moveTo(node.x, node.min);
+            ctx.lineTo(node.x, node.max);
+          }
+          ctx.stroke();
+          ctx.restore();
+        }
 
         // Outer charge halo
         ctx.strokeStyle = isPos ? "rgba(251, 191, 36, 0.25)" : "rgba(56, 189, 248, 0.25)";
@@ -962,9 +1101,18 @@
         ctx.arc(node.x, node.y, node.radius + 5 + pulse, 0, Math.PI * 2);
         ctx.stroke();
 
+        // Selection / hover ring
+        if (isSelected || isHovered) {
+          ctx.strokeStyle = isSelected ? "#ffffff" : "rgba(255, 255, 255, 0.6)";
+          ctx.lineWidth = isSelected ? 2.5 : 1.5;
+          ctx.beginPath();
+          ctx.arc(node.x, node.y, node.radius + (isDragging ? 11 : 9), 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
         // Node body
         ctx.shadowColor = glow;
-        ctx.shadowBlur = 12;
+        ctx.shadowBlur = isSelected || isDragging ? 20 : 12;
         ctx.fillStyle = "#0b1120";
         ctx.beginPath();
         ctx.arc(node.x, node.y, node.radius, 0, Math.PI * 2);
