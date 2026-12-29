@@ -81,6 +81,13 @@
     // Electrical network links (computed each frame)
     networkLinks: [],
 
+    // Charge collision / validation warnings
+    warnings: {
+      message: "",
+      timer: 0,
+      conflictIndices: new Set(),
+    },
+
     // Audio settings
     audio: {
       enabled: true,
@@ -187,11 +194,17 @@
       const node = state.environment.nodes[index];
       if (!node || !node.movable) return;
 
-      if (node.axis === "x") {
-        node.x = Physics.clamp(targetX, node.min, node.max);
-      } else if (node.axis === "y") {
-        node.y = Physics.clamp(targetY, node.min, node.max);
+      const proposedX = node.axis === "x" ? Physics.clamp(targetX, node.min, node.max) : node.x;
+      const proposedY = node.axis === "y" ? Physics.clamp(targetY, node.min, node.max) : node.y;
+
+      const check = ChargeRules.checkMove(index, proposedX, proposedY);
+      if (check.blocked) {
+        ChargeRules.triggerWarning(check.reason, [index, check.otherIndex]);
+        return;
       }
+
+      node.x = proposedX;
+      node.y = proposedY;
     },
 
     updateCursor() {
@@ -261,6 +274,7 @@
           const node = nodes[sel];
           if (code === "Space") {
             node.polarity *= -1;
+            ChargeRules.validateRailConflicts();
             MenuUI.playUiTone(node.polarity > 0 ? 523.25 : 349.23);
           } else if (code === "ArrowUp" || code === "KeyW") {
             Input.moveNodeTo(sel, node.x, node.y - 16);
@@ -470,6 +484,82 @@
   };
 
   // ---------------------------------------------------------------------------
+  // Charge Collision Rules Module — Rail Validation & Conflict Warnings
+  // ---------------------------------------------------------------------------
+  const ChargeRules = {
+    MIN_SEPARATION_BUFFER: 18,
+
+    checkMove(index, proposedX, proposedY) {
+      const nodes = state.environment.nodes;
+      const moving = nodes[index];
+      if (!moving) return { blocked: false };
+
+      for (let i = 0; i < nodes.length; i += 1) {
+        if (i === index) continue;
+        const other = nodes[i];
+        if (other.railId !== moving.railId) continue;
+
+        const minDist = moving.radius + other.radius + ChargeRules.MIN_SEPARATION_BUFFER;
+        const dist = Math.hypot(proposedX - other.x, proposedY - other.y);
+
+        // Identically charged nodes cannot touch or overlap on the same rail
+        if (dist < minDist && other.polarity === moving.polarity) {
+          return {
+            blocked: true,
+            otherIndex: i,
+            reason: "SAME-CHARGE COLLISION ON RAIL",
+          };
+        }
+      }
+
+      return { blocked: false };
+    },
+
+    validateRailConflicts() {
+      const nodes = state.environment.nodes;
+      const conflicts = new Set();
+
+      for (let i = 0; i < nodes.length; i += 1) {
+        for (let j = i + 1; j < nodes.length; j += 1) {
+          const a = nodes[i];
+          const b = nodes[j];
+          if (a.railId !== b.railId) continue;
+          if (a.polarity !== b.polarity) continue;
+
+          const minDist = a.radius + b.radius + ChargeRules.MIN_SEPARATION_BUFFER;
+          const dist = Math.hypot(a.x - b.x, a.y - b.y);
+          if (dist < minDist) {
+            conflicts.add(i);
+            conflicts.add(j);
+          }
+        }
+      }
+
+      state.warnings.conflictIndices = conflicts;
+      if (conflicts.size > 0) {
+        state.warnings.message = "INVALID CONFIGURATION: IDENTICAL CHARGES TOUCHING";
+        state.warnings.timer = 1.6;
+      }
+    },
+
+    triggerWarning(message, indices = []) {
+      state.warnings.message = message;
+      state.warnings.timer = 1.3;
+      state.warnings.conflictIndices = new Set(indices);
+      MenuUI.playUiTone(196.0);
+    },
+
+    update(dt) {
+      if (state.warnings.timer > 0) {
+        state.warnings.timer = Math.max(0, state.warnings.timer - dt);
+        if (state.warnings.timer === 0) {
+          state.warnings.conflictIndices.clear();
+        }
+      }
+    },
+  };
+
+  // ---------------------------------------------------------------------------
   // Gameplay Module
   // ---------------------------------------------------------------------------
   const Gameplay = {
@@ -522,6 +612,7 @@
 
       Physics.update(dt);
       Network.update(dt);
+      ChargeRules.update(dt);
 
       // Score progression driven by active current flow and circuit stability
       if (state.currentFlow > 0.2) {
@@ -596,14 +687,14 @@
       const sideMaxY = cy + arenaR * 0.52;
 
       state.environment.nodes = [
-        { x: cx - arenaR * 0.92, y: cy - arenaR * 0.86, polarity: 1, radius: 13, movable: true, axis: "x", min: railMinX, max: railMaxX },
-        { x: cx, y: cy - arenaR * 0.86, polarity: 1, radius: 15, movable: true, axis: "x", min: railMinX, max: railMaxX },
-        { x: cx + arenaR * 0.92, y: cy - arenaR * 0.86, polarity: -1, radius: 13, movable: true, axis: "x", min: railMinX, max: railMaxX },
-        { x: cx - arenaR * 0.92, y: cy + arenaR * 0.86, polarity: -1, radius: 13, movable: true, axis: "x", min: railMinX, max: railMaxX },
-        { x: cx, y: cy + arenaR * 0.86, polarity: -1, radius: 15, movable: true, axis: "x", min: railMinX, max: railMaxX },
-        { x: cx + arenaR * 0.92, y: cy + arenaR * 0.86, polarity: 1, radius: 13, movable: true, axis: "x", min: railMinX, max: railMaxX },
-        { x: cx - arenaR * 1.05, y: cy, polarity: 1, radius: 14, movable: true, axis: "y", min: sideMinY, max: sideMaxY },
-        { x: cx + arenaR * 1.05, y: cy, polarity: -1, radius: 14, movable: true, axis: "y", min: sideMinY, max: sideMaxY },
+        { x: cx - arenaR * 0.92, y: cy - arenaR * 0.86, railId: "top", polarity: 1, radius: 13, movable: true, axis: "x", min: railMinX, max: railMaxX },
+        { x: cx, y: cy - arenaR * 0.86, railId: "top", polarity: -1, radius: 15, movable: true, axis: "x", min: railMinX, max: railMaxX },
+        { x: cx + arenaR * 0.92, y: cy - arenaR * 0.86, railId: "top", polarity: 1, radius: 13, movable: true, axis: "x", min: railMinX, max: railMaxX },
+        { x: cx - arenaR * 0.92, y: cy + arenaR * 0.86, railId: "bottom", polarity: -1, radius: 13, movable: true, axis: "x", min: railMinX, max: railMaxX },
+        { x: cx, y: cy + arenaR * 0.86, railId: "bottom", polarity: 1, radius: 15, movable: true, axis: "x", min: railMinX, max: railMaxX },
+        { x: cx + arenaR * 0.92, y: cy + arenaR * 0.86, railId: "bottom", polarity: -1, radius: 13, movable: true, axis: "x", min: railMinX, max: railMaxX },
+        { x: cx - arenaR * 1.05, y: cy, railId: "left", polarity: 1, radius: 14, movable: true, axis: "y", min: sideMinY, max: sideMaxY },
+        { x: cx + arenaR * 1.05, y: cy, railId: "right", polarity: -1, radius: 14, movable: true, axis: "y", min: sideMinY, max: sideMaxY },
       ];
 
       // Secondary rotating commutators flanking the main center commutator
@@ -1008,6 +1099,30 @@
       ctx.font = "500 11px ui-monospace, SFMono-Regular, Menlo, monospace";
       ctx.fillText(`${Math.round(state.fps)} FPS`, state.width - 20, 40);
 
+      // Transient charge collision warning banner
+      if (state.warnings.timer > 0 && state.warnings.message) {
+        const alpha = Math.min(1, state.warnings.timer * 1.4);
+        const bw = Math.min(state.width - 40, 420);
+        const bx = (state.width - bw) / 2;
+        const by = 18;
+
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = "rgba(127, 29, 29, 0.88)";
+        ctx.strokeStyle = CONFIG.COLORS.danger;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, bw, 34, 8);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = "#fecaca";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.font = "700 12px ui-monospace, SFMono-Regular, Menlo, monospace";
+        ctx.fillText(`⚠ ${state.warnings.message}`, state.width / 2, by + 17);
+        ctx.globalAlpha = 1;
+      }
+
       ctx.restore();
     },
 
@@ -1244,10 +1359,15 @@
         }
 
         // Outer charge halo
-        ctx.strokeStyle = isPos ? "rgba(251, 191, 36, 0.25)" : "rgba(56, 189, 248, 0.25)";
-        ctx.lineWidth = 1.5;
+        const isConflict = state.warnings.conflictIndices.has(i);
+        ctx.strokeStyle = isConflict
+          ? "rgba(239, 68, 68, 0.85)"
+          : isPos
+            ? "rgba(251, 191, 36, 0.25)"
+            : "rgba(56, 189, 248, 0.25)";
+        ctx.lineWidth = isConflict ? 3 : 1.5;
         ctx.beginPath();
-        ctx.arc(node.x, node.y, node.radius + 5 + pulse, 0, Math.PI * 2);
+        ctx.arc(node.x, node.y, node.radius + (isConflict ? 10 : 5) + pulse, 0, Math.PI * 2);
         ctx.stroke();
 
         // Selection / hover ring
