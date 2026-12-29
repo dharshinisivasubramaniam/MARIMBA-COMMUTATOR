@@ -90,6 +90,15 @@
     // Ambient visual effects
     particles: [],
 
+    // Gameplay environment entities (single-screen arena)
+    environment: {
+      bounds: { x: 0, y: 0, w: 0, h: 0, cx: 0, cy: 0, r: 0 },
+      rails: [],
+      nodes: [],
+      commutators: [],
+      dampeners: [],
+    },
+
     // Input state
     input: {
       keys: new Set(),
@@ -247,6 +256,11 @@
         state.rotorAngle = ((state.rotorAngle % twoPi) + twoPi) % twoPi;
       }
 
+      // Spin secondary commutators in alternating directions
+      for (const comm of state.environment.commutators) {
+        comm.angle = (comm.angle + state.rotorSpeed * comm.ratio * dt) % twoPi;
+      }
+
       // Current flow responds to absolute rotor speed
       const targetFlow = Physics.clamp(
         Math.abs(state.rotorSpeed) / CONFIG.MAX_ROTOR_SPEED,
@@ -319,6 +333,109 @@
   };
 
   // ---------------------------------------------------------------------------
+  // Game Environment Module — Single-Screen Arena Layout
+  // ---------------------------------------------------------------------------
+  const Environment = {
+    build() {
+      const w = state.width;
+      const h = state.height;
+      const cx = w / 2;
+      const cy = h * 0.5;
+      const arenaR = Math.min(w * 0.38, h * 0.38, 320);
+
+      state.environment.bounds = {
+        x: cx - arenaR * 1.45,
+        y: cy - arenaR * 1.05,
+        w: arenaR * 2.9,
+        h: arenaR * 2.1,
+        cx,
+        cy,
+        r: arenaR,
+      };
+
+      const b = state.environment.bounds;
+
+      // Electrical rails: top (+), bottom (-), plus side feeder rails
+      state.environment.rails = [
+        {
+          id: "top-positive",
+          x1: cx - arenaR * 1.28,
+          y1: cy - arenaR * 0.86,
+          x2: cx + arenaR * 1.28,
+          y2: cy - arenaR * 0.86,
+          polarity: 1,
+        },
+        {
+          id: "bottom-negative",
+          x1: cx - arenaR * 1.28,
+          y1: cy + arenaR * 0.86,
+          x2: cx + arenaR * 1.28,
+          y2: cy + arenaR * 0.86,
+          polarity: -1,
+        },
+        {
+          id: "left-bridge",
+          x1: cx - arenaR * 1.28,
+          y1: cy - arenaR * 0.55,
+          x2: cx - arenaR * 0.62,
+          y2: cy,
+          polarity: 1,
+        },
+        {
+          id: "right-bridge",
+          x1: cx + arenaR * 0.62,
+          y1: cy,
+          x2: cx + arenaR * 1.28,
+          y2: cy + arenaR * 0.55,
+          polarity: -1,
+        },
+      ];
+
+      // Charged nodes along the rails and arena perimeter
+      state.environment.nodes = [
+        { x: cx - arenaR * 0.92, y: cy - arenaR * 0.86, polarity: 1, radius: 13 },
+        { x: cx, y: cy - arenaR * 0.86, polarity: 1, radius: 15 },
+        { x: cx + arenaR * 0.92, y: cy - arenaR * 0.86, polarity: -1, radius: 13 },
+        { x: cx - arenaR * 0.92, y: cy + arenaR * 0.86, polarity: -1, radius: 13 },
+        { x: cx, y: cy + arenaR * 0.86, polarity: -1, radius: 15 },
+        { x: cx + arenaR * 0.92, y: cy + arenaR * 0.86, polarity: 1, radius: 13 },
+        { x: cx - arenaR * 1.05, y: cy, polarity: 1, radius: 14 },
+        { x: cx + arenaR * 1.05, y: cy, polarity: -1, radius: 14 },
+      ];
+
+      // Secondary rotating commutators flanking the main center commutator
+      state.environment.commutators = [
+        {
+          x: cx - arenaR * 0.66,
+          y: cy,
+          radius: Math.max(26, arenaR * 0.18),
+          angle: 0,
+          ratio: -1.35,
+          polarity: 1,
+        },
+        {
+          x: cx + arenaR * 0.66,
+          y: cy,
+          radius: Math.max(26, arenaR * 0.18),
+          angle: Math.PI / 4,
+          ratio: 1.35,
+          polarity: -1,
+        },
+      ];
+
+      // Acoustic dampeners (angled metallic sound-absorbing baffles)
+      state.environment.dampeners = [
+        { x: cx - arenaR * 1.32, y: cy - arenaR * 0.42, w: 14, h: arenaR * 0.56, angle: 0.14 },
+        { x: cx + arenaR * 1.32, y: cy - arenaR * 0.42, w: 14, h: arenaR * 0.56, angle: -0.14 },
+        { x: cx - arenaR * 1.32, y: cy + arenaR * 0.42, w: 14, h: arenaR * 0.56, angle: -0.14 },
+        { x: cx + arenaR * 1.32, y: cy + arenaR * 0.42, w: 14, h: arenaR * 0.56, angle: 0.14 },
+        { x: b.x + b.w * 0.5, y: cy - arenaR * 1.02, w: arenaR * 0.46, h: 10, angle: 0 },
+        { x: b.x + b.w * 0.5, y: cy + arenaR * 1.02, w: arenaR * 0.46, h: 10, angle: 0 },
+      ];
+    },
+  };
+
+  // ---------------------------------------------------------------------------
   // Rendering Module — Futuristic Percussion Amphitheater
   // ---------------------------------------------------------------------------
   const Renderer = {
@@ -354,6 +471,7 @@
       state.canvas.style.height = `${height}px`;
 
       state.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      Environment.build();
     },
 
     clear(ctx) {
@@ -735,6 +853,188 @@
       ctx.restore();
     },
 
+    drawElectricalRails(ctx) {
+      ctx.save();
+      ctx.lineCap = "round";
+
+      for (const rail of state.environment.rails) {
+        const isPos = rail.polarity > 0;
+        const color = isPos ? CONFIG.COLORS.amber : CONFIG.COLORS.electricBlue;
+        const coreColor = isPos ? CONFIG.COLORS.amberLight : "#bae6fd";
+
+        // Outer metallic conduit
+        ctx.strokeStyle = "#1e293b";
+        ctx.lineWidth = 10;
+        ctx.beginPath();
+        ctx.moveTo(rail.x1, rail.y1);
+        ctx.lineTo(rail.x2, rail.y2);
+        ctx.stroke();
+
+        // Glowing live rail core
+        ctx.shadowColor = color;
+        ctx.shadowBlur = 14;
+        ctx.strokeStyle = coreColor;
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(rail.x1, rail.y1);
+        ctx.lineTo(rail.x2, rail.y2);
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+
+        // Animated current pulse travelling along the rail
+        const t = (state.elapsedTime * (0.45 + state.currentFlow * 0.7)) % 1;
+        const pulseT = isPos ? t : 1 - t;
+        const px = rail.x1 + (rail.x2 - rail.x1) * pulseT;
+        const py = rail.y1 + (rail.y2 - rail.y1) * pulseT;
+
+        ctx.fillStyle = "#ffffff";
+        ctx.shadowColor = color;
+        ctx.shadowBlur = 12;
+        ctx.beginPath();
+        ctx.arc(px, py, 3.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+      }
+
+      ctx.restore();
+    },
+
+    drawAcousticDampeners(ctx) {
+      ctx.save();
+
+      for (const d of state.environment.dampeners) {
+        ctx.save();
+        ctx.translate(d.x, d.y);
+        ctx.rotate(d.angle);
+
+        // Shadow & dark metallic housing
+        ctx.shadowColor = "rgba(0, 0, 0, 0.7)";
+        ctx.shadowBlur = 12;
+        ctx.fillStyle = "#1e293b";
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.35)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(-d.w / 2, -d.h / 2, d.w, d.h, 5);
+        ctx.fill();
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+
+        // Inner acoustic baffle ribs
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.25)";
+        ctx.lineWidth = 1;
+        const isVertical = d.h > d.w;
+        const ribs = 5;
+        for (let i = 1; i < ribs; i += 1) {
+          const frac = i / ribs - 0.5;
+          ctx.beginPath();
+          if (isVertical) {
+            ctx.moveTo(-d.w * 0.3, frac * d.h);
+            ctx.lineTo(d.w * 0.3, frac * d.h);
+          } else {
+            ctx.moveTo(frac * d.w, -d.h * 0.3);
+            ctx.lineTo(frac * d.w, d.h * 0.3);
+          }
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+
+      ctx.restore();
+    },
+
+    drawChargedNodes(ctx) {
+      ctx.save();
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+
+      for (const node of state.environment.nodes) {
+        const isPos = node.polarity > 0;
+        const glow = isPos ? CONFIG.COLORS.amber : CONFIG.COLORS.electricBlue;
+        const fill = isPos ? "rgba(245, 158, 11, 0.22)" : "rgba(56, 189, 248, 0.22)";
+        const stroke = isPos ? CONFIG.COLORS.amberLight : CONFIG.COLORS.electricBlue;
+        const pulse = Math.sin(state.elapsedTime * 3 + node.x * 0.02) * 2;
+
+        // Outer charge halo
+        ctx.strokeStyle = isPos ? "rgba(251, 191, 36, 0.25)" : "rgba(56, 189, 248, 0.25)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(node.x, node.y, node.radius + 5 + pulse, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Node body
+        ctx.shadowColor = glow;
+        ctx.shadowBlur = 12;
+        ctx.fillStyle = "#0b1120";
+        ctx.beginPath();
+        ctx.arc(node.x, node.y, node.radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = fill;
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(node.x, node.y, node.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+
+        // Clear + / - polarity symbol
+        ctx.fillStyle = stroke;
+        ctx.font = "700 15px ui-monospace, SFMono-Regular, Menlo, monospace";
+        ctx.fillText(isPos ? "+" : "−", node.x, node.y + 0.5);
+      }
+
+      ctx.restore();
+    },
+
+    drawSecondaryCommutators(ctx) {
+      ctx.save();
+      for (const comm of state.environment.commutators) {
+        const isPos = comm.polarity > 0;
+        const accent = isPos ? CONFIG.COLORS.amberLight : CONFIG.COLORS.electricBlue;
+
+        ctx.save();
+        ctx.translate(comm.x, comm.y);
+
+        // Outer bezel
+        ctx.fillStyle = "rgba(15, 23, 42, 0.82)";
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.4)";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, 0, comm.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Rotating split brushes
+        ctx.rotate(comm.angle);
+        ctx.shadowColor = accent;
+        ctx.shadowBlur = 10;
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 3.5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(-comm.radius * 0.72, 0);
+        ctx.lineTo(comm.radius * 0.72, 0);
+        ctx.moveTo(0, -comm.radius * 0.72);
+        ctx.lineTo(0, comm.radius * 0.72);
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+
+        // Center cap
+        ctx.fillStyle = "#0b1120";
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.restore();
+      }
+      ctx.restore();
+    },
+
     render() {
       const ctx = state.ctx;
       if (!ctx) return;
@@ -744,7 +1044,11 @@
       Renderer.drawAmphitheater(ctx);
       Renderer.drawMarimbaSilhouette(ctx);
       Renderer.drawAmbientParticles(ctx);
+      Renderer.drawElectricalRails(ctx);
+      Renderer.drawAcousticDampeners(ctx);
+      Renderer.drawChargedNodes(ctx);
       Renderer.drawElectricArcs(ctx);
+      Renderer.drawSecondaryCommutators(ctx);
       Renderer.drawRotorStage(ctx);
 
       switch (state.mode) {
