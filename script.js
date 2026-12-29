@@ -94,6 +94,18 @@
       volume: 0.7,
     },
 
+    // Active rotor selection / drag
+    input: {
+      keys: new Set(),
+      pointerDown: false,
+      pointerX: 0,
+      pointerY: 0,
+      hoveredNodeIndex: -1,
+      selectedNodeIndex: -1,
+      draggingNodeIndex: -1,
+      draggingRotorIndex: -1,
+    },
+
     // Simulation state
     rotorAngle: 0,
     targetRotorSpeed: CONFIG.BASE_ROTOR_SPEED,
@@ -386,9 +398,15 @@
         state.rotorAngle = ((state.rotorAngle % twoPi) + twoPi) % twoPi;
       }
 
-      // Spin secondary commutators in alternating directions
+      // Spin secondary commutators in alternating/adjustable directions
       for (const comm of state.environment.commutators) {
-        comm.angle = (comm.angle + state.rotorSpeed * comm.ratio * dt) % twoPi;
+        const dir = comm.direction || 1;
+        comm.angle = (comm.angle + state.rotorSpeed * comm.ratio * dir * dt) % twoPi;
+        // Update live rotating electrical contact points in world space
+        comm.contacts = [0, Math.PI / 2, Math.PI, (Math.PI * 3) / 2].map((offset) => ({
+          x: comm.x + Math.cos(comm.angle + offset) * comm.radius * 0.82,
+          y: comm.y + Math.sin(comm.angle + offset) * comm.radius * 0.82,
+        }));
       }
 
       // Current flow responds to absolute rotor speed
@@ -414,8 +432,26 @@
 
       // Include central hub as an implicit neutral commutator target
       const targets = [
-        ...comms.map((c) => ({ x: c.x, y: c.y, radius: c.radius, polarity: c.polarity, isCenter: false })),
-        { x: b.cx, y: b.cy, radius: b.r * 0.55, polarity: 0, isCenter: true },
+        ...comms.map((c) => {
+          // Use the nearest live rotating electrical contact point if available
+          let bestX = c.x;
+          let bestY = c.y;
+          if (c.contacts && c.contacts.length > 0) {
+            bestX = c.contacts[0].x;
+            bestY = c.contacts[0].y;
+          }
+          return {
+            x: bestX,
+            y: bestY,
+            centerX: c.x,
+            centerY: c.y,
+            radius: c.radius,
+            polarity: c.polarity,
+            contacts: c.contacts || [],
+            isCenter: false,
+          };
+        }),
+        { x: b.cx, y: b.cy, centerX: b.cx, centerY: b.cy, radius: b.r * 0.55, polarity: 0, contacts: [], isCenter: true },
       ];
 
       const maxConnectDist = b.r * 1.18;
@@ -426,16 +462,30 @@
       for (let i = 0; i < nodes.length; i += 1) {
         const node = nodes[i];
 
-        // Find nearest commutator target
+        // Find nearest commutator target (using live rotating contact points)
         let nearest = targets[0];
         let nearestDist = Infinity;
+        let attachX = nearest.x;
+        let attachY = nearest.y;
         for (const t of targets) {
-          const dx = t.x - node.x;
-          const dy = t.y - node.y;
-          const dist = Math.hypot(dx, dy);
-          if (dist < nearestDist) {
-            nearestDist = dist;
-            nearest = t;
+          if (t.contacts && t.contacts.length > 0) {
+            for (const pt of t.contacts) {
+              const dist = Math.hypot(pt.x - node.x, pt.y - node.y);
+              if (dist < nearestDist) {
+                nearestDist = dist;
+                nearest = t;
+                attachX = pt.x;
+                attachY = pt.y;
+              }
+            }
+          } else {
+            const dist = Math.hypot(t.centerX - node.x, t.centerY - node.y);
+            if (dist < nearestDist) {
+              nearestDist = dist;
+              nearest = t;
+              attachX = t.centerX;
+              attachY = t.centerY;
+            }
           }
         }
 
@@ -459,8 +509,8 @@
         links.push({
           x1: node.x,
           y1: node.y,
-          x2: nearest.x,
-          y2: nearest.y,
+          x2: attachX,
+          y2: attachY,
           polarity: node.polarity,
           status,
         });
@@ -702,18 +752,26 @@
         {
           x: cx - arenaR * 0.66,
           y: cy,
+          minY: cy - arenaR * 0.42,
+          maxY: cy + arenaR * 0.42,
           radius: Math.max(26, arenaR * 0.18),
           angle: 0,
-          ratio: -1.35,
+          ratio: 1.25,
+          direction: -1,
           polarity: 1,
+          contacts: [],
         },
         {
           x: cx + arenaR * 0.66,
           y: cy,
+          minY: cy - arenaR * 0.42,
+          maxY: cy + arenaR * 0.42,
           radius: Math.max(26, arenaR * 0.18),
           angle: Math.PI / 4,
-          ratio: 1.35,
+          ratio: 1.25,
+          direction: 1,
           polarity: -1,
+          contacts: [],
         },
       ];
 
@@ -1414,9 +1472,9 @@
         ctx.save();
         ctx.translate(comm.x, comm.y);
 
-        // Outer bezel
-        ctx.fillStyle = "rgba(15, 23, 42, 0.82)";
-        ctx.strokeStyle = "rgba(148, 163, 184, 0.4)";
+        // Outer metallic bezel
+        ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.42)";
         ctx.lineWidth = 3;
         ctx.beginPath();
         ctx.arc(0, 0, comm.radius, 0, Math.PI * 2);
@@ -1436,6 +1494,15 @@
         ctx.moveTo(0, -comm.radius * 0.72);
         ctx.lineTo(0, comm.radius * 0.72);
         ctx.stroke();
+
+        // Rotating electrical contact point terminals
+        ctx.fillStyle = "#ffffff";
+        const ptDist = comm.radius * 0.82;
+        for (const offset of [0, Math.PI / 2, Math.PI, (Math.PI * 3) / 2]) {
+          ctx.beginPath();
+          ctx.arc(Math.cos(offset) * ptDist, Math.sin(offset) * ptDist, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
         ctx.shadowBlur = 0;
 
         // Center cap
