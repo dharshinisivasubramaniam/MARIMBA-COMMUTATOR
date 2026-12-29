@@ -8,11 +8,17 @@
 }
 
 :root {
-  --bg-color: #0e1117;
-  --surface-color: #161b22;
-  --accent-color: #f4a261;
-  --text-color: #e6edf3;
-  --border-color: rgba(255, 255, 255, 0.1);
+  --bg-obsidian: #05080f;
+  --bg-stage: #0a101d;
+  --metal-dark: #111827;
+  --metal-mid: #1f2937;
+  --electric-blue: #38bdf8;
+  --electric-blue-glow: rgba(56, 189, 248, 0.35);
+  --amber: #f59e0b;
+  --amber-glow: rgba(245, 158, 11, 0.35);
+  --text-primary: #f1f5f9;
+  --text-muted: #94a3b8;
+  --border-subtle: rgba(148, 163, 184, 0.16);
 }
 
 html,
@@ -20,9 +26,9 @@ body {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background-color: var(--bg-color);
-  color: var(--text-color);
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background: radial-gradient(circle at 50% 45%, var(--bg-stage) 0%, var(--bg-obsidian) 75%);
+  color: var(--text-primary);
+  font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
   touch-action: none;
 }
@@ -34,13 +40,13 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0;
+  position: relative;
 }
 
 #game-canvas {
   display: block;
   width: 100%;
   height: 100%;
-  background-color: var(--surface-color);
-  border: 1px solid var(--border-color);
+  background: transparent;
+  box-shadow: inset 0 0 90px rgba(0, 0, 0, 0.85);
 }

@@ -26,19 +26,28 @@
     BASE_CURRENT_FLOW: 0.5,     // normalized flow (0.0 - 1.0)
     CURRENT_DECAY: 0.15,        // flow decay per second when idle
 
-    // Visual theme
+    // Visual theme — Futuristic Percussion Amphitheater
     COLORS: Object.freeze({
-      background: "#161b22",
-      surface: "rgba(14, 17, 23, 0.78)",
-      grid: "rgba(255, 255, 255, 0.04)",
-      accent: "#f4a261",
-      secondary: "#2a9d8f",
-      danger: "#e76f51",
-      text: "#e6edf3",
-      muted: "#8b949e",
-      border: "rgba(255, 255, 255, 0.14)",
+      backgroundInner: "#0f172a",
+      backgroundOuter: "#05080f",
+      stageDark: "#0b1120",
+      metalLight: "#475569",
+      metalMid: "#1e293b",
+      metalDark: "#0f172a",
+      electricBlue: "#38bdf8",
+      electricBlueDeep: "#0284c7",
+      amber: "#f59e0b",
+      amberLight: "#fbbf24",
+      amberDeep: "#b45309",
+      danger: "#ef4444",
+      text: "#f1f5f9",
+      muted: "#94a3b8",
+      border: "rgba(148, 163, 184, 0.18)",
+      surface: "rgba(5, 8, 15, 0.72)",
+      grid: "rgba(56, 189, 248, 0.045)",
     }),
-    GRID_SPACING: 48,
+    AMBIENT_PARTICLE_COUNT: 36,
+    GRID_SPACING: 56,
   });
 
   // ---------------------------------------------------------------------------
@@ -70,6 +79,9 @@
     // Simulation state
     rotorAngle: 0,
     targetRotorSpeed: CONFIG.BASE_ROTOR_SPEED,
+
+    // Ambient visual effects
+    particles: [],
 
     // Input state
     input: {
@@ -296,9 +308,24 @@
   };
 
   // ---------------------------------------------------------------------------
-  // Rendering Module
+  // Rendering Module — Futuristic Percussion Amphitheater
   // ---------------------------------------------------------------------------
   const Renderer = {
+    initParticles() {
+      state.particles = [];
+      for (let i = 0; i < CONFIG.AMBIENT_PARTICLE_COUNT; i += 1) {
+        state.particles.push({
+          x: Math.random(),
+          y: Math.random(),
+          radius: 0.8 + Math.random() * 1.8,
+          speedY: 0.008 + Math.random() * 0.018,
+          driftX: (Math.random() - 0.5) * 0.008,
+          phase: Math.random() * Math.PI * 2,
+          isAmber: Math.random() > 0.45,
+        });
+      }
+    },
+
     resize() {
       if (!state.canvas || !state.ctx) return;
 
@@ -319,15 +346,75 @@
     },
 
     clear(ctx) {
-      ctx.fillStyle = CONFIG.COLORS.background;
+      const cx = state.width / 2;
+      const cy = state.height * 0.48;
+      const outerRadius = Math.max(state.width, state.height) * 0.72;
+
+      const bgGrad = ctx.createRadialGradient(cx, cy, 20, cx, cy, outerRadius);
+      bgGrad.addColorStop(0, "#132038");
+      bgGrad.addColorStop(0.42, CONFIG.COLORS.backgroundInner);
+      bgGrad.addColorStop(1, CONFIG.COLORS.backgroundOuter);
+
+      ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, state.width, state.height);
     },
 
-    drawGrid(ctx) {
+    drawSpotlight(ctx) {
+      const cx = state.width / 2;
+      const topY = -state.height * 0.1;
+      const sweep = Math.sin(state.elapsedTime * 0.45) * state.width * 0.04;
+      const beamHalfW = Math.min(state.width, state.height) * 0.48;
+
+      ctx.save();
+      const beamGrad = ctx.createLinearGradient(cx, topY, cx, state.height * 0.85);
+      beamGrad.addColorStop(0, "rgba(56, 189, 248, 0.12)");
+      beamGrad.addColorStop(0.55, "rgba(56, 189, 248, 0.03)");
+      beamGrad.addColorStop(1, "rgba(245, 158, 11, 0)");
+
+      ctx.fillStyle = beamGrad;
+      ctx.beginPath();
+      ctx.moveTo(cx - 40, topY);
+      ctx.lineTo(cx + 40, topY);
+      ctx.lineTo(cx + beamHalfW + sweep, state.height);
+      ctx.lineTo(cx - beamHalfW + sweep, state.height);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    },
+
+    drawAmphitheater(ctx) {
+      const cx = state.width / 2;
+      const cy = state.height * 0.52;
+      const baseR = Math.min(state.width, state.height) * 0.28;
+
+      ctx.save();
+
+      // Concentric tiered acoustic rings
+      for (let i = 1; i <= 5; i += 1) {
+        const rx = baseR * (1.15 + i * 0.34);
+        const ry = rx * 0.48;
+        const pulse = 0.04 + Math.sin(state.elapsedTime * 0.8 - i * 0.7) * 0.02;
+
+        ctx.strokeStyle =
+          i % 2 === 0
+            ? `rgba(56, 189, 248, ${pulse + 0.05})`
+            : `rgba(148, 163, 184, ${pulse + 0.03})`;
+        ctx.lineWidth = i === 1 ? 1.8 : 1;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy + i * 8, rx, ry, 0, Math.PI, Math.PI * 2);
+        ctx.stroke();
+
+        // Lower floor reflection arc
+        ctx.strokeStyle = `rgba(245, 158, 11, ${pulse * 0.55})`;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy + i * 8, rx, ry, 0, 0.15, Math.PI - 0.15);
+        ctx.stroke();
+      }
+
+      // Subtle architectural grid
       ctx.strokeStyle = CONFIG.COLORS.grid;
       ctx.lineWidth = 1;
       ctx.beginPath();
-
       for (let x = 0; x <= state.width; x += CONFIG.GRID_SPACING) {
         ctx.moveTo(x, 0);
         ctx.lineTo(x, state.height);
@@ -337,92 +424,240 @@
         ctx.lineTo(state.width, y);
       }
       ctx.stroke();
+
+      ctx.restore();
     },
 
-    drawRotorPreview(ctx) {
+    drawAmbientParticles(ctx) {
+      ctx.save();
+      for (const p of state.particles) {
+        const y = (p.y - state.elapsedTime * p.speedY) % 1;
+        const wrappedY = y < 0 ? y + 1 : y;
+        const x = (p.x + Math.sin(state.elapsedTime * 0.6 + p.phase) * 0.015) % 1;
+        const wrappedX = x < 0 ? x + 1 : x;
+
+        const px = wrappedX * state.width;
+        const py = wrappedY * state.height;
+        const alpha = 0.18 + Math.sin(state.elapsedTime * 1.4 + p.phase) * 0.12;
+
+        ctx.fillStyle = p.isAmber
+          ? `rgba(251, 191, 36, ${alpha})`
+          : `rgba(56, 189, 248, ${alpha})`;
+        ctx.beginPath();
+        ctx.arc(px, py, p.radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    },
+
+    drawRotorStage(ctx) {
       const cx = state.width / 2;
-      const cy = state.height / 2;
-      const radius = Math.min(state.width, state.height) * 0.2;
+      const cy = state.height * 0.52;
+      const radius = Math.min(state.width, state.height) * 0.22;
 
       ctx.save();
       ctx.translate(cx, cy);
 
-      // Outer commutator ring
-      ctx.strokeStyle = CONFIG.COLORS.border;
-      ctx.lineWidth = 3;
+      // Ambient stage floor glow beneath the commutator
+      const glowGrad = ctx.createRadialGradient(0, 0, radius * 0.2, 0, 0, radius * 1.7);
+      glowGrad.addColorStop(0, "rgba(245, 158, 11, 0.14)");
+      glowGrad.addColorStop(0.55, "rgba(56, 189, 248, 0.08)");
+      glowGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.fillStyle = glowGrad;
+      ctx.beginPath();
+      ctx.arc(0, 0, radius * 1.7, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Brushed metallic outer bezel
+      const metalGrad = ctx.createLinearGradient(-radius, -radius, radius, radius);
+      metalGrad.addColorStop(0, "#64748b");
+      metalGrad.addColorStop(0.3, "#1e293b");
+      metalGrad.addColorStop(0.55, "#475569");
+      metalGrad.addColorStop(0.8, "#0f172a");
+      metalGrad.addColorStop(1, "#334155");
+
+      ctx.shadowColor = "rgba(0, 0, 0, 0.65)";
+      ctx.shadowBlur = 28;
+      ctx.fillStyle = "#0b1120";
+      ctx.beginPath();
+      ctx.arc(0, 0, radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+
+      ctx.strokeStyle = metalGrad;
+      ctx.lineWidth = 8;
       ctx.beginPath();
       ctx.arc(0, 0, radius, 0, Math.PI * 2);
       ctx.stroke();
 
-      // Current flow arc indicator
-      ctx.strokeStyle = CONFIG.COLORS.secondary;
-      ctx.lineWidth = 5;
+      // Commutator segment ticks (12 marimba tone slots)
+      const segments = 12;
+      for (let i = 0; i < segments; i += 1) {
+        const angle = (i / segments) * Math.PI * 2;
+        const inner = radius * 0.78;
+        const outer = radius * 0.91;
+        ctx.strokeStyle =
+          i % 3 === 0 ? "rgba(251, 191, 36, 0.65)" : "rgba(56, 189, 248, 0.28)";
+        ctx.lineWidth = i % 3 === 0 ? 3 : 1.5;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(angle) * inner, Math.sin(angle) * inner);
+        ctx.lineTo(Math.cos(angle) * outer, Math.sin(angle) * outer);
+        ctx.stroke();
+      }
+
+      // Electric-blue current flow arc
+      ctx.save();
+      ctx.shadowColor = CONFIG.COLORS.electricBlue;
+      ctx.shadowBlur = 16;
+      ctx.strokeStyle = CONFIG.COLORS.electricBlue;
+      ctx.lineWidth = 4;
+      ctx.lineCap = "round";
       ctx.beginPath();
       ctx.arc(0, 0, radius + 12, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * state.currentFlow);
       ctx.stroke();
+      ctx.restore();
 
-      // Rotating commutator arm
+      // Rotating amber commutator arm
+      ctx.save();
       ctx.rotate(state.rotorAngle);
-      ctx.strokeStyle = CONFIG.COLORS.accent;
-      ctx.lineWidth = 4;
+
+      const armGrad = ctx.createLinearGradient(-radius * 0.8, 0, radius * 0.8, 0);
+      armGrad.addColorStop(0, CONFIG.COLORS.amberDeep);
+      armGrad.addColorStop(0.5, CONFIG.COLORS.amberLight);
+      armGrad.addColorStop(1, CONFIG.COLORS.amberDeep);
+
+      ctx.shadowColor = CONFIG.COLORS.amber;
+      ctx.shadowBlur = 14;
+      ctx.strokeStyle = armGrad;
+      ctx.lineWidth = 5;
+      ctx.lineCap = "round";
       ctx.beginPath();
-      ctx.moveTo(-radius * 0.85, 0);
-      ctx.lineTo(radius * 0.85, 0);
+      ctx.moveTo(-radius * 0.78, 0);
+      ctx.lineTo(radius * 0.78, 0);
       ctx.stroke();
 
-      ctx.fillStyle = CONFIG.COLORS.accent;
+      // Contact brushes at arm tips
+      ctx.fillStyle = CONFIG.COLORS.amberLight;
       ctx.beginPath();
-      ctx.arc(0, 0, 8, 0, Math.PI * 2);
+      ctx.arc(radius * 0.78, 0, 5.5, 0, Math.PI * 2);
+      ctx.arc(-radius * 0.78, 0, 5.5, 0, Math.PI * 2);
       ctx.fill();
+      ctx.restore();
+
+      // Center metallic hub
+      const hubGrad = ctx.createRadialGradient(-4, -4, 2, 0, 0, 18);
+      hubGrad.addColorStop(0, "#94a3b8");
+      hubGrad.addColorStop(0.5, "#334155");
+      hubGrad.addColorStop(1, "#0f172a");
+      ctx.fillStyle = hubGrad;
+      ctx.beginPath();
+      ctx.arc(0, 0, 16, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = CONFIG.COLORS.electricBlue;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, 16, 0, Math.PI * 2);
+      ctx.stroke();
 
       ctx.restore();
     },
 
     drawHUD(ctx) {
       ctx.save();
+
+      // Left glassmorphic telemetry card
+      const cardX = 16;
+      const cardY = 16;
+      const cardW = 210;
+      const cardH = 112;
+
+      ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
+      ctx.strokeStyle = CONFIG.COLORS.border;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(cardX, cardY, cardW, cardH, 10);
+      ctx.fill();
+      ctx.stroke();
+
+      // Top electric-blue accent bar
+      ctx.fillStyle = CONFIG.COLORS.electricBlue;
+      ctx.fillRect(cardX + 12, cardY, 44, 2);
+
       ctx.fillStyle = CONFIG.COLORS.text;
       ctx.textAlign = "left";
       ctx.textBaseline = "top";
-      ctx.font = "13px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.font = "600 12px ui-monospace, SFMono-Regular, Menlo, monospace";
 
       const lines = [
-        `SCORE: ${Math.floor(state.score)}`,
-        `LIVES: ${state.lives}`,
-        `LEVEL: ${state.level}/${CONFIG.MAX_LEVEL}`,
-        `ROTOR: ${state.rotorSpeed.toFixed(2)} rad/s`,
-        `FLOW : ${Math.round(state.currentFlow * 100)}%`,
+        { label: "SCORE", value: `${Math.floor(state.score)}`, color: CONFIG.COLORS.amberLight },
+        { label: "LIVES", value: `${state.lives}`, color: CONFIG.COLORS.text },
+        { label: "LEVEL", value: `${state.level}/${CONFIG.MAX_LEVEL}`, color: CONFIG.COLORS.electricBlue },
+        { label: "ROTOR", value: `${state.rotorSpeed.toFixed(2)} rad/s`, color: CONFIG.COLORS.text },
+        { label: "FLOW ", value: `${Math.round(state.currentFlow * 100)}%`, color: CONFIG.COLORS.electricBlue },
       ];
 
-      lines.forEach((line, i) => {
-        ctx.fillText(line, 16, 16 + i * 18);
+      lines.forEach((item, i) => {
+        const y = cardY + 12 + i * 18;
+        ctx.fillStyle = CONFIG.COLORS.muted;
+        ctx.fillText(item.label, cardX + 14, y);
+        ctx.fillStyle = item.color;
+        ctx.fillText(item.value, cardX + 72, y);
       });
 
-      // Right-aligned system info
+      // Right-aligned system badge
       ctx.textAlign = "right";
+      ctx.fillStyle = CONFIG.COLORS.electricBlue;
+      ctx.font = "600 12px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.fillText(state.mode.toUpperCase(), state.width - 20, 22);
+
       ctx.fillStyle = CONFIG.COLORS.muted;
-      ctx.fillText(`STATE: ${state.mode.toUpperCase()}`, state.width - 16, 16);
-      ctx.fillText(`FPS: ${Math.round(state.fps)}`, state.width - 16, 34);
+      ctx.font = "500 11px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.fillText(`${Math.round(state.fps)} FPS`, state.width - 20, 40);
+
       ctx.restore();
     },
 
-    drawOverlay(ctx, title, subtitle, accentColor = CONFIG.COLORS.accent) {
+    drawOverlay(ctx, title, subtitle, accentColor = CONFIG.COLORS.amberLight) {
       const cx = state.width / 2;
-      const cy = state.height / 2;
+      const cy = state.height * 0.5;
+      const panelW = Math.min(state.width - 40, 460);
+      const panelH = 156;
 
       ctx.save();
       ctx.fillStyle = CONFIG.COLORS.surface;
       ctx.fillRect(0, 0, state.width, state.height);
 
+      // Center glassmorphic panel
+      ctx.shadowColor = "rgba(0, 0, 0, 0.7)";
+      ctx.shadowBlur = 32;
+      ctx.fillStyle = "rgba(15, 23, 42, 0.86)";
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.25)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(cx - panelW / 2, cy - panelH / 2, panelW, panelH, 14);
+      ctx.fill();
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      // Top glow hairline
+      ctx.strokeStyle = accentColor;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(cx - panelW * 0.25, cy - panelH / 2);
+      ctx.lineTo(cx + panelW * 0.25, cy - panelH / 2);
+      ctx.stroke();
+
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
 
       ctx.fillStyle = accentColor;
-      ctx.font = "700 32px system-ui, -apple-system, sans-serif";
-      ctx.fillText(title, cx, cy - 16);
+      ctx.font = "700 28px system-ui, -apple-system, sans-serif";
+      ctx.fillText(title, cx, cy - 18);
 
       ctx.fillStyle = CONFIG.COLORS.text;
-      ctx.font = "400 15px system-ui, -apple-system, sans-serif";
-      ctx.fillText(subtitle, cx, cy + 24);
+      ctx.font = "400 14px system-ui, -apple-system, sans-serif";
+      ctx.fillText(subtitle, cx, cy + 22);
       ctx.restore();
     },
 
@@ -431,15 +666,18 @@
       if (!ctx) return;
 
       Renderer.clear(ctx);
-      Renderer.drawGrid(ctx);
-      Renderer.drawRotorPreview(ctx);
+      Renderer.drawSpotlight(ctx);
+      Renderer.drawAmphitheater(ctx);
+      Renderer.drawAmbientParticles(ctx);
+      Renderer.drawRotorStage(ctx);
 
       switch (state.mode) {
         case GAME_STATE.MENU:
           Renderer.drawOverlay(
             ctx,
             "MARIMBA COMMUTATOR",
-            "Press Enter, Space, or Click to Start"
+            "Press Enter, Space, or Click to Start",
+            CONFIG.COLORS.amberLight
           );
           break;
         case GAME_STATE.PLAYING:
@@ -451,7 +689,7 @@
             ctx,
             "PAUSED",
             "Press P, Esc, or Click to Resume",
-            CONFIG.COLORS.secondary
+            CONFIG.COLORS.electricBlue
           );
           break;
         case GAME_STATE.VICTORY:
@@ -460,7 +698,7 @@
             ctx,
             "VICTORY",
             `Final Score: ${Math.floor(state.score)} — Press Enter, R, or Click to Play Again`,
-            CONFIG.COLORS.secondary
+            CONFIG.COLORS.electricBlue
           );
           break;
         case GAME_STATE.GAME_OVER:
@@ -536,6 +774,7 @@
     state.canvas = canvas;
     state.ctx = ctx;
 
+    Renderer.initParticles();
     Renderer.resize();
     window.addEventListener("resize", Renderer.resize);
 
