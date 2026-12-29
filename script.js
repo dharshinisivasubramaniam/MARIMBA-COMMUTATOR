@@ -806,6 +806,26 @@
           y2: cy + arenaR * 0.55,
           polarity: -1,
         },
+        ...(state.level >= 2
+          ? [
+              {
+                id: "upper-cross-pos",
+                x1: cx - arenaR * 0.9,
+                y1: cy - arenaR * 0.86,
+                x2: cx + arenaR * 0.9,
+                y2: cy + arenaR * 0.86,
+                polarity: 1,
+              },
+              {
+                id: "upper-cross-neg",
+                x1: cx + arenaR * 0.9,
+                y1: cy - arenaR * 0.86,
+                x2: cx - arenaR * 0.9,
+                y2: cy + arenaR * 0.86,
+                polarity: -1,
+              },
+            ]
+          : []),
       ];
 
       // Charged nodes along the rails and arena perimeter (movable along their rail axis)
@@ -836,6 +856,7 @@
       }
 
       // Secondary rotating commutators flanking the main center commutator
+      const speedMult = state.level >= 2 ? 1.55 : 1.25;
       state.environment.commutators = [
         {
           x: cx - arenaR * 0.66,
@@ -844,7 +865,7 @@
           maxY: cy + arenaR * 0.42,
           radius: Math.max(26, arenaR * 0.18),
           angle: 0,
-          ratio: 1.25,
+          ratio: speedMult,
           direction: -1,
           polarity: 1,
           contacts: [],
@@ -856,11 +877,27 @@
           maxY: cy + arenaR * 0.42,
           radius: Math.max(26, arenaR * 0.18),
           angle: Math.PI / 4,
-          ratio: 1.25,
+          ratio: speedMult,
           direction: 1,
           polarity: -1,
           contacts: [],
         },
+        ...(state.level >= 2
+          ? [
+              {
+                x: cx,
+                y: cy - arenaR * 0.48,
+                minY: cy - arenaR * 0.62,
+                maxY: cy - arenaR * 0.34,
+                radius: Math.max(22, arenaR * 0.14),
+                angle: Math.PI / 6,
+                ratio: speedMult * 1.2,
+                direction: 1,
+                polarity: 1,
+                contacts: [],
+              },
+            ]
+          : []),
       ];
 
       // Acoustic dampeners (angled metallic sound-absorbing baffles with off-beat timing)
@@ -1266,7 +1303,9 @@
       const objLabel =
         state.level === 1
           ? "LVL 1: BASIC CIRCUIT — SUSTAIN FLOW >= 60% & STAB >= 72%"
-          : `OBJECTIVE: SUSTAIN CIRCUIT (${Math.round(progress * 100)}%)`;
+          : state.level === 2
+            ? `LVL 2: ROTATING COMMUTATORS (${Math.round(progress * 100)}%)`
+            : `OBJECTIVE: SUSTAIN CIRCUIT (${Math.round(progress * 100)}%)`;
       ctx.fillText(objLabel, state.width / 2, objY + 8);
 
       // Objective progress bar
