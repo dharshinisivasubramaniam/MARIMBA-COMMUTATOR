@@ -76,6 +76,10 @@
     selectedLevel: 1,
     rotorSpeed: CONFIG.BASE_ROTOR_SPEED,
     currentFlow: CONFIG.BASE_CURRENT_FLOW,
+    circuitStability: 1.0, // 0.0 - 1.0
+
+    // Electrical network links (computed each frame)
+    networkLinks: [],
 
     // Audio settings
     audio: {
@@ -130,6 +134,8 @@
     state.rotorSpeed = CONFIG.BASE_ROTOR_SPEED + (state.selectedLevel - 1) * 0.4;
     state.targetRotorSpeed = state.rotorSpeed;
     state.currentFlow = CONFIG.BASE_CURRENT_FLOW;
+    state.circuitStability = 1.0;
+    state.networkLinks = [];
     state.rotorAngle = 0;
   }
 
@@ -383,6 +389,87 @@
   };
 
   // ---------------------------------------------------------------------------
+  // Electrical Network Module — Direct-Current Flow & Circuit Stability
+  // ---------------------------------------------------------------------------
+  const Network = {
+    update(dt) {
+      const nodes = state.environment.nodes;
+      const comms = state.environment.commutators;
+      const b = state.environment.bounds;
+      if (!nodes.length || !b.r) return;
+
+      // Include central hub as an implicit neutral commutator target
+      const targets = [
+        ...comms.map((c) => ({ x: c.x, y: c.y, radius: c.radius, polarity: c.polarity, isCenter: false })),
+        { x: b.cx, y: b.cy, radius: b.r * 0.55, polarity: 0, isCenter: true },
+      ];
+
+      const maxConnectDist = b.r * 1.18;
+      const links = [];
+      let activeCount = 0;
+      let interruptedCount = 0;
+
+      for (let i = 0; i < nodes.length; i += 1) {
+        const node = nodes[i];
+
+        // Find nearest commutator target
+        let nearest = targets[0];
+        let nearestDist = Infinity;
+        for (const t of targets) {
+          const dx = t.x - node.x;
+          const dy = t.y - node.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist < nearestDist) {
+            nearestDist = dist;
+            nearest = t;
+          }
+        }
+
+        // Determine pathway status: active, inactive, or interrupted
+        let status = "inactive";
+        if (nearestDist <= maxConnectDist) {
+          if (nearest.isCenter) {
+            status = "active";
+            activeCount += 1;
+          } else if (node.polarity !== nearest.polarity) {
+            // Opposite polarities establish valid direct-current flow
+            status = "active";
+            activeCount += 1;
+          } else {
+            // Same polarity creates an electrical conflict / interrupted pathway
+            status = "interrupted";
+            interruptedCount += 1;
+          }
+        }
+
+        links.push({
+          x1: node.x,
+          y1: node.y,
+          x2: nearest.x,
+          y2: nearest.y,
+          polarity: node.polarity,
+          status,
+        });
+      }
+
+      state.networkLinks = links;
+
+      // Player adjustments directly drive currentFlow & circuitStability
+      const totalNodes = Math.max(1, nodes.length);
+      const activeRatio = activeCount / totalNodes;
+      const conflictRatio = interruptedCount / totalNodes;
+
+      const rotorFactor = Physics.clamp(Math.abs(state.rotorSpeed) / CONFIG.MAX_ROTOR_SPEED, 0.15, 1);
+      const targetFlow = Physics.clamp(activeRatio * 0.8 + rotorFactor * 0.25 - conflictRatio * 0.45, 0, 1);
+      const targetStability = Physics.clamp(1 - conflictRatio * 1.15 - (1 - activeRatio) * 0.35, 0, 1);
+
+      const blend = Math.min(1, dt * 5);
+      state.currentFlow += (targetFlow - state.currentFlow) * blend;
+      state.circuitStability += (targetStability - state.circuitStability) * blend;
+    },
+  };
+
+  // ---------------------------------------------------------------------------
   // Gameplay Module
   // ---------------------------------------------------------------------------
   const Gameplay = {
@@ -434,10 +521,11 @@
       if (state.mode !== GAME_STATE.PLAYING) return;
 
       Physics.update(dt);
+      Network.update(dt);
 
-      // Placeholder score progression driven by current flow (to be replaced in gameplay phase)
-      if (state.currentFlow > 0.25) {
-        state.score += state.currentFlow * dt * 10;
+      // Score progression driven by active current flow and circuit stability
+      if (state.currentFlow > 0.2) {
+        state.score += state.currentFlow * state.circuitStability * dt * 12;
       }
     },
   };
@@ -807,14 +895,66 @@
       ctx.restore();
     },
 
+    drawNetworkLinks(ctx) {
+      ctx.save();
+      ctx.lineCap = "round";
+
+      for (const link of state.networkLinks) {
+        if (link.status === "active") {
+          const isPos = link.polarity > 0;
+          const color = isPos ? CONFIG.COLORS.amberLight : CONFIG.COLORS.electricBlue;
+
+          ctx.shadowColor = color;
+          ctx.shadowBlur = 10;
+          ctx.strokeStyle = isPos ? "rgba(251, 191, 36, 0.72)" : "rgba(56, 189, 248, 0.72)";
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.moveTo(link.x1, link.y1);
+          ctx.lineTo(link.x2, link.y2);
+          ctx.stroke();
+          ctx.shadowBlur = 0;
+
+          // Animated DC pulse dot moving from node toward commutator
+          const t = (state.elapsedTime * (0.65 + state.currentFlow * 0.9)) % 1;
+          const px = link.x1 + (link.x2 - link.x1) * t;
+          const py = link.y1 + (link.y2 - link.y1) * t;
+
+          ctx.fillStyle = "#ffffff";
+          ctx.beginPath();
+          ctx.arc(px, py, 3, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (link.status === "interrupted") {
+          const flicker = 0.45 + 0.35 * Math.sin(state.elapsedTime * 18);
+          ctx.setLineDash([7, 7]);
+          ctx.strokeStyle = `rgba(239, 68, 68, ${flicker})`;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(link.x1, link.y1);
+          ctx.lineTo(link.x2, link.y2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        } else {
+          // Inactive pathway
+          ctx.strokeStyle = "rgba(148, 163, 184, 0.16)";
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(link.x1, link.y1);
+          ctx.lineTo(link.x2, link.y2);
+          ctx.stroke();
+        }
+      }
+
+      ctx.restore();
+    },
+
     drawHUD(ctx) {
       ctx.save();
 
       // Left glassmorphic telemetry card
       const cardX = 16;
       const cardY = 16;
-      const cardW = 210;
-      const cardH = 112;
+      const cardW = 216;
+      const cardH = 130;
 
       ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
       ctx.strokeStyle = CONFIG.COLORS.border;
@@ -833,12 +973,21 @@
       ctx.textBaseline = "top";
       ctx.font = "600 12px ui-monospace, SFMono-Regular, Menlo, monospace";
 
+      const stabPct = Math.round(state.circuitStability * 100);
+      const stabColor =
+        stabPct >= 75
+          ? CONFIG.COLORS.electricBlue
+          : stabPct >= 45
+            ? CONFIG.COLORS.amberLight
+            : CONFIG.COLORS.danger;
+
       const lines = [
         { label: "SCORE", value: `${Math.floor(state.score)}`, color: CONFIG.COLORS.amberLight },
         { label: "LIVES", value: `${state.lives}`, color: CONFIG.COLORS.text },
         { label: "LEVEL", value: `${state.level}/${CONFIG.MAX_LEVEL}`, color: CONFIG.COLORS.electricBlue },
         { label: "ROTOR", value: `${state.rotorSpeed.toFixed(2)} rad/s`, color: CONFIG.COLORS.text },
         { label: "FLOW ", value: `${Math.round(state.currentFlow * 100)}%`, color: CONFIG.COLORS.electricBlue },
+        { label: "STAB ", value: `${stabPct}%`, color: stabColor },
       ];
 
       lines.forEach((item, i) => {
@@ -1193,6 +1342,7 @@
       Renderer.drawMarimbaSilhouette(ctx);
       Renderer.drawAmbientParticles(ctx);
       Renderer.drawElectricalRails(ctx);
+      Renderer.drawNetworkLinks(ctx);
       Renderer.drawAcousticDampeners(ctx);
       Renderer.drawChargedNodes(ctx);
       Renderer.drawElectricArcs(ctx);
