@@ -736,7 +736,12 @@
           MenuUI.playUiTone(659.25);
           state.score += 250 * state.level;
           state.objective.holdTime = 0;
-          if (state.level >= CONFIG.MAX_LEVEL) {
+          if (state.level >= 3) {
+            // Victory fanfare chord after Amphitheater Master Circuit
+            setTimeout(() => MenuUI.playUiTone(523.25), 0);
+            setTimeout(() => MenuUI.playUiTone(659.25), 110);
+            setTimeout(() => MenuUI.playUiTone(783.99), 220);
+            setTimeout(() => MenuUI.playUiTone(1046.5), 340);
             setMode(GAME_STATE.VICTORY);
           } else {
             state.level += 1;
@@ -826,6 +831,26 @@
               },
             ]
           : []),
+        ...(state.level >= 3
+          ? [
+              {
+                id: "center-bus",
+                x1: cx - arenaR * 1.15,
+                y1: cy,
+                x2: cx + arenaR * 1.15,
+                y2: cy,
+                polarity: 1,
+              },
+              {
+                id: "mid-vertical-neg",
+                x1: cx,
+                y1: cy - arenaR * 0.86,
+                x2: cx,
+                y2: cy + arenaR * 0.86,
+                polarity: -1,
+              },
+            ]
+          : []),
       ];
 
       // Charged nodes along the rails and arena perimeter (movable along their rail axis)
@@ -856,7 +881,7 @@
       }
 
       // Secondary rotating commutators flanking the main center commutator
-      const speedMult = state.level >= 2 ? 1.55 : 1.25;
+      const speedMult = state.level >= 3 ? 1.9 : state.level >= 2 ? 1.55 : 1.25;
       state.environment.commutators = [
         {
           x: cx - arenaR * 0.66,
@@ -894,6 +919,22 @@
                 ratio: speedMult * 1.2,
                 direction: 1,
                 polarity: 1,
+                contacts: [],
+              },
+            ]
+          : []),
+        ...(state.level >= 3
+          ? [
+              {
+                x: cx,
+                y: cy + arenaR * 0.48,
+                minY: cy + arenaR * 0.34,
+                maxY: cy + arenaR * 0.62,
+                radius: Math.max(22, arenaR * 0.14),
+                angle: -Math.PI / 6,
+                ratio: speedMult * 1.28,
+                direction: -1,
+                polarity: -1,
                 contacts: [],
               },
             ]
@@ -1305,7 +1346,9 @@
           ? "LVL 1: BASIC CIRCUIT — SUSTAIN FLOW >= 60% & STAB >= 72%"
           : state.level === 2
             ? `LVL 2: ROTATING COMMUTATORS (${Math.round(progress * 100)}%)`
-            : `OBJECTIVE: SUSTAIN CIRCUIT (${Math.round(progress * 100)}%)`;
+            : state.level === 3
+              ? `LVL 3: AMPHITHEATER MASTER CIRCUIT (${Math.round(progress * 100)}%)`
+              : `OBJECTIVE: SUSTAIN CIRCUIT (${Math.round(progress * 100)}%)`;
       ctx.fillText(objLabel, state.width / 2, objY + 8);
 
       // Objective progress bar
