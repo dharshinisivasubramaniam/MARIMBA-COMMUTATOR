@@ -73,8 +73,15 @@
     score: 0,
     lives: CONFIG.INITIAL_LIVES,
     level: 1,
+    selectedLevel: 1,
     rotorSpeed: CONFIG.BASE_ROTOR_SPEED,
     currentFlow: CONFIG.BASE_CURRENT_FLOW,
+
+    // Audio settings
+    audio: {
+      enabled: true,
+      volume: 0.7,
+    },
 
     // Simulation state
     rotorAngle: 0,
@@ -101,14 +108,15 @@
       return;
     }
     state.mode = nextMode;
+    MenuUI.syncVisibility();
   }
 
   function resetCoreVariables() {
     state.score = 0;
     state.lives = CONFIG.INITIAL_LIVES;
-    state.level = 1;
-    state.rotorSpeed = CONFIG.BASE_ROTOR_SPEED;
-    state.targetRotorSpeed = CONFIG.BASE_ROTOR_SPEED;
+    state.level = state.selectedLevel;
+    state.rotorSpeed = CONFIG.BASE_ROTOR_SPEED + (state.selectedLevel - 1) * 0.4;
+    state.targetRotorSpeed = state.rotorSpeed;
     state.currentFlow = CONFIG.BASE_CURRENT_FLOW;
     state.rotorAngle = 0;
   }
@@ -143,7 +151,14 @@
 
       // State transitions via keyboard
       if (state.mode === GAME_STATE.MENU && (code === "Enter" || code === "Space")) {
-        Gameplay.startGame();
+        if (!MenuUI.isModalOpen()) {
+          Gameplay.startGame();
+        }
+        return;
+      }
+
+      if (code === "Escape" && MenuUI.isModalOpen()) {
+        MenuUI.closeModal();
         return;
       }
 
@@ -173,11 +188,7 @@
       state.input.pointerX = event.clientX;
       state.input.pointerY = event.clientY;
 
-      if (
-        state.mode === GAME_STATE.MENU ||
-        state.mode === GAME_STATE.VICTORY ||
-        state.mode === GAME_STATE.GAME_OVER
-      ) {
+      if (state.mode === GAME_STATE.VICTORY || state.mode === GAME_STATE.GAME_OVER) {
         Gameplay.startGame();
       } else if (state.mode === GAME_STATE.PAUSED) {
         Gameplay.resumeGame();
@@ -661,6 +672,69 @@
       ctx.restore();
     },
 
+    drawElectricArcs(ctx) {
+      const cx = state.width / 2;
+      const cy = state.height * 0.52;
+      const radius = Math.min(state.width, state.height) * 0.22;
+
+      ctx.save();
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.35)";
+      ctx.shadowColor = CONFIG.COLORS.electricBlue;
+      ctx.shadowBlur = 12;
+      ctx.lineWidth = 1.6;
+
+      // Two opposing animated lightning arcs radiating along the outer ring
+      for (let arc = 0; arc < 2; arc += 1) {
+        const baseAngle = state.elapsedTime * (0.9 + arc * 0.35) + arc * Math.PI;
+        ctx.beginPath();
+        const steps = 10;
+        for (let i = 0; i <= steps; i += 1) {
+          const t = i / steps;
+          const a = baseAngle + t * 0.9;
+          const jitter = Math.sin(state.elapsedTime * 22 + i * 3.7 + arc * 5) * 6;
+          const r = radius + 24 + jitter;
+          const px = cx + Math.cos(a) * r;
+          const py = cy + Math.sin(a) * r;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
+    },
+
+    drawMarimbaSilhouette(ctx) {
+      const barCount = 12;
+      const totalWidth = Math.min(state.width * 0.72, 680);
+      const barGap = 8;
+      const barWidth = (totalWidth - barGap * (barCount - 1)) / barCount;
+      const startX = (state.width - totalWidth) / 2;
+      const baseY = state.height - 18;
+
+      ctx.save();
+      for (let i = 0; i < barCount; i += 1) {
+        const wave = 0.5 + 0.5 * Math.sin(state.elapsedTime * 2.2 - i * 0.55);
+        const height = 22 + (barCount - i) * 3.5 + wave * 18;
+        const x = startX + i * (barWidth + barGap);
+        const y = baseY - height;
+
+        const grad = ctx.createLinearGradient(x, y, x, baseY);
+        if (i % 3 === 0) {
+          grad.addColorStop(0, "rgba(251, 191, 36, 0.32)");
+          grad.addColorStop(1, "rgba(180, 83, 9, 0.04)");
+        } else {
+          grad.addColorStop(0, "rgba(56, 189, 248, 0.24)");
+          grad.addColorStop(1, "rgba(2, 132, 199, 0.03)");
+        }
+
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.roundRect(x, y, barWidth, height, [4, 4, 0, 0]);
+        ctx.fill();
+      }
+      ctx.restore();
+    },
+
     render() {
       const ctx = state.ctx;
       if (!ctx) return;
@@ -668,17 +742,14 @@
       Renderer.clear(ctx);
       Renderer.drawSpotlight(ctx);
       Renderer.drawAmphitheater(ctx);
+      Renderer.drawMarimbaSilhouette(ctx);
       Renderer.drawAmbientParticles(ctx);
+      Renderer.drawElectricArcs(ctx);
       Renderer.drawRotorStage(ctx);
 
       switch (state.mode) {
         case GAME_STATE.MENU:
-          Renderer.drawOverlay(
-            ctx,
-            "MARIMBA COMMUTATOR",
-            "Press Enter, Space, or Click to Start",
-            CONFIG.COLORS.amberLight
-          );
+          // Main menu UI is rendered cleanly via HTML/CSS overlay
           break;
         case GAME_STATE.PLAYING:
           Renderer.drawHUD(ctx);
@@ -758,6 +829,161 @@
   };
 
   // ---------------------------------------------------------------------------
+  // Main Menu UI Module
+  // ---------------------------------------------------------------------------
+  const MenuUI = {
+    els: {},
+    audioCtx: null,
+
+    init() {
+      MenuUI.els = {
+        overlay: document.getElementById("main-menu"),
+        btnPlay: document.getElementById("btn-play"),
+        btnLevels: document.getElementById("btn-levels"),
+        btnInstructions: document.getElementById("btn-instructions"),
+        btnSound: document.getElementById("btn-sound"),
+        selectedLevelLabel: document.getElementById("menu-selected-level"),
+        soundStatusLabel: document.getElementById("menu-sound-status"),
+        modal: document.getElementById("menu-modal"),
+        modalTitle: document.getElementById("modal-title"),
+        btnModalClose: document.getElementById("btn-modal-close"),
+        btnModalDone: document.getElementById("btn-modal-done"),
+        modalInstructions: document.getElementById("modal-instructions"),
+        modalLevels: document.getElementById("modal-levels"),
+        modalSound: document.getElementById("modal-sound"),
+        levelGrid: document.getElementById("level-grid"),
+        btnToggleMute: document.getElementById("btn-toggle-mute"),
+        volumeSlider: document.getElementById("volume-slider"),
+        volumeValue: document.getElementById("volume-value"),
+      };
+
+      if (!MenuUI.els.overlay) return;
+
+      MenuUI.els.btnPlay.addEventListener("click", () => {
+        MenuUI.playUiTone(523.25);
+        MenuUI.closeModal();
+        Gameplay.startGame();
+      });
+
+      MenuUI.els.btnLevels.addEventListener("click", () => {
+        MenuUI.playUiTone(392.0);
+        MenuUI.openModal("Level Selection", "levels");
+      });
+
+      MenuUI.els.btnInstructions.addEventListener("click", () => {
+        MenuUI.playUiTone(440.0);
+        MenuUI.openModal("Instructions", "instructions");
+      });
+
+      MenuUI.els.btnSound.addEventListener("click", () => {
+        MenuUI.playUiTone(329.63);
+        MenuUI.openModal("Sound Settings", "sound");
+      });
+
+      MenuUI.els.btnModalClose.addEventListener("click", () => {
+        MenuUI.playUiTone(293.66);
+        MenuUI.closeModal();
+      });
+
+      MenuUI.els.btnModalDone.addEventListener("click", () => {
+        MenuUI.playUiTone(349.23);
+        MenuUI.closeModal();
+      });
+
+      MenuUI.els.modal.addEventListener("click", (event) => {
+        if (event.target === MenuUI.els.modal) {
+          MenuUI.closeModal();
+        }
+      });
+
+      // Level selection buttons
+      MenuUI.els.levelGrid.querySelectorAll(".level-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const level = Number(btn.dataset.level) || 1;
+          state.selectedLevel = level;
+          MenuUI.els.selectedLevelLabel.textContent = String(level);
+          MenuUI.els.levelGrid.querySelectorAll(".level-btn").forEach((b) => {
+            b.classList.toggle("active", b === btn);
+          });
+          MenuUI.playUiTone(261.63 + level * 55);
+        });
+      });
+
+      // Sound toggle & volume slider
+      MenuUI.els.btnToggleMute.addEventListener("click", () => {
+        state.audio.enabled = !state.audio.enabled;
+        const on = state.audio.enabled;
+        MenuUI.els.btnToggleMute.textContent = on ? "ON" : "OFF";
+        MenuUI.els.btnToggleMute.classList.toggle("active", on);
+        MenuUI.els.btnToggleMute.setAttribute("aria-pressed", String(on));
+        MenuUI.els.soundStatusLabel.textContent = on ? "ON" : "OFF";
+        if (on) MenuUI.playUiTone(587.33);
+      });
+
+      MenuUI.els.volumeSlider.addEventListener("input", (event) => {
+        const value = Number(event.target.value);
+        state.audio.volume = value / 100;
+        MenuUI.els.volumeValue.textContent = `${value}%`;
+      });
+
+      MenuUI.syncVisibility();
+    },
+
+    openModal(title, section) {
+      MenuUI.els.modalTitle.textContent = title;
+      MenuUI.els.modalInstructions.classList.toggle("hidden", section !== "instructions");
+      MenuUI.els.modalLevels.classList.toggle("hidden", section !== "levels");
+      MenuUI.els.modalSound.classList.toggle("hidden", section !== "sound");
+      MenuUI.els.modal.classList.remove("hidden");
+    },
+
+    closeModal() {
+      if (MenuUI.els.modal) {
+        MenuUI.els.modal.classList.add("hidden");
+      }
+    },
+
+    isModalOpen() {
+      return MenuUI.els.modal && !MenuUI.els.modal.classList.contains("hidden");
+    },
+
+    syncVisibility() {
+      if (!MenuUI.els.overlay) return;
+      MenuUI.els.overlay.classList.toggle("hidden", state.mode !== GAME_STATE.MENU);
+    },
+
+    playUiTone(freq) {
+      if (!state.audio.enabled || state.audio.volume <= 0) return;
+      try {
+        if (!MenuUI.audioCtx) {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return;
+          MenuUI.audioCtx = new AudioCtx();
+        }
+        const ctx = MenuUI.audioCtx;
+        if (ctx.state === "suspended") ctx.resume();
+
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(freq, ctx.currentTime);
+
+        const peak = 0.14 * state.audio.volume;
+        gain.gain.setValueAtTime(0.001, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(peak, ctx.currentTime + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.16);
+
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.18);
+      } catch {
+        // Ignore audio errors if blocked by browser policy
+      }
+    },
+  };
+
+  // ---------------------------------------------------------------------------
   // Initialization
   // ---------------------------------------------------------------------------
   function init() {
@@ -779,6 +1005,7 @@
     window.addEventListener("resize", Renderer.resize);
 
     Input.init();
+    MenuUI.init();
 
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) {
