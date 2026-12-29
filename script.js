@@ -560,20 +560,55 @@
       const moving = nodes[index];
       if (!moving) return { blocked: false };
 
+      // 1. Node-to-node collision (same-charge rail conflict & physical overlap)
       for (let i = 0; i < nodes.length; i += 1) {
         if (i === index) continue;
         const other = nodes[i];
-        if (other.railId !== moving.railId) continue;
-
-        const minDist = moving.radius + other.radius + ChargeRules.MIN_SEPARATION_BUFFER;
         const dist = Math.hypot(proposedX - other.x, proposedY - other.y);
 
-        // Identically charged nodes cannot touch or overlap on the same rail
-        if (dist < minDist && other.polarity === moving.polarity) {
+        if (other.railId === moving.railId && other.polarity === moving.polarity) {
+          const minSameChargeDist = moving.radius + other.radius + ChargeRules.MIN_SEPARATION_BUFFER;
+          if (dist < minSameChargeDist) {
+            return {
+              blocked: true,
+              otherIndex: i,
+              reason: "SAME-CHARGE COLLISION ON RAIL",
+            };
+          }
+        }
+
+        // Prevent visual stacking/overlap between any two nodes
+        const minPhysicalDist = moving.radius + other.radius + 4;
+        if (dist < minPhysicalDist) {
           return {
             blocked: true,
             otherIndex: i,
-            reason: "SAME-CHARGE COLLISION ON RAIL",
+            reason: "NODE OVERLAP DETECTED",
+          };
+        }
+      }
+
+      // 2. Node-to-commutator mechanical housing collision
+      for (const comm of state.environment.commutators) {
+        const minCommDist = moving.radius + comm.radius + 6;
+        if (Math.hypot(proposedX - comm.x, proposedY - comm.y) < minCommDist) {
+          return {
+            blocked: true,
+            otherIndex: -1,
+            reason: "ROTOR HOUSING COLLISION",
+          };
+        }
+      }
+
+      // 3. Node-to-dampener physical collision
+      for (const d of state.environment.dampeners) {
+        const halfW = d.w / 2 + moving.radius + 2;
+        const halfH = d.h / 2 + moving.radius + 2;
+        if (Math.abs(proposedX - d.x) < halfW && Math.abs(proposedY - d.y) < halfH) {
+          return {
+            blocked: true,
+            otherIndex: -1,
+            reason: "ACOUSTIC DAMPENER OBSTRUCTION",
           };
         }
       }
@@ -611,7 +646,7 @@
     triggerWarning(message, indices = []) {
       state.warnings.message = message;
       state.warnings.timer = 1.3;
-      state.warnings.conflictIndices = new Set(indices);
+      state.warnings.conflictIndices = new Set(indices.filter((idx) => idx >= 0));
       MenuUI.playUiTone(196.0);
     },
 
