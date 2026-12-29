@@ -74,6 +74,8 @@
     lives: CONFIG.INITIAL_LIVES,
     level: 1,
     selectedLevel: 1,
+    unlockedLevel: 1,
+    streakMultiplier: 1.0,
     rotorSpeed: CONFIG.BASE_ROTOR_SPEED,
     currentFlow: CONFIG.BASE_CURRENT_FLOW,
     circuitStability: 1.0, // 0.0 - 1.0
@@ -165,6 +167,7 @@
     state.networkLinks = [];
     state.objective.holdTime = 0;
     state.objective.active = false;
+    state.streakMultiplier = 1.0;
     state.rotorAngle = 0;
     if (state.width && state.height) {
       Environment.build();
@@ -752,25 +755,47 @@
       Network.update(dt);
       ChargeRules.update(dt);
 
-      // Score progression driven by active current flow and circuit stability
-      if (state.currentFlow > 0.2) {
-        state.score += state.currentFlow * state.circuitStability * dt * 12;
-      }
-
-      // Objective tracking: sustain valid continuous current to complete the level
+      // Performance-based score progression with continuous-current streak multiplier
       const hasConflict = state.warnings.conflictIndices.size > 0;
       const meetsTarget =
         !hasConflict &&
         state.currentFlow >= state.objective.minFlow &&
         state.circuitStability >= state.objective.minStability;
 
+      if (meetsTarget) {
+        state.streakMultiplier = Math.min(3.0, state.streakMultiplier + dt * 0.25);
+      } else {
+        state.streakMultiplier = Math.max(1.0, state.streakMultiplier - dt * 0.5);
+      }
+
+      if (state.currentFlow > 0.2) {
+        state.score += state.currentFlow * state.circuitStability * state.streakMultiplier * dt * 14;
+      }
+
+      // Objective tracking: sustain valid continuous current to complete the level
       state.objective.active = meetsTarget;
       if (meetsTarget) {
         state.objective.holdTime += dt;
         if (state.objective.holdTime >= state.objective.targetHoldTime) {
-          MenuUI.playUiTone(659.25);
-          state.score += 250 * state.level;
+          // Completion bonus scaled by level, stability, and remaining lives
+          const completionBonus = Math.round(
+            250 * state.level + state.circuitStability * 150 + state.lives * 50
+          );
+          state.score += completionBonus;
           state.objective.holdTime = 0;
+
+          // Unlock next level and persist progress
+          if (state.level >= state.unlockedLevel && state.level < CONFIG.MAX_LEVEL) {
+            state.unlockedLevel = state.level + 1;
+            try {
+              localStorage.setItem("mpc_unlocked_level", String(state.unlockedLevel));
+            } catch {
+              // Ignore storage errors
+            }
+            MenuUI.syncLevelLocks();
+          }
+
+          MenuUI.playUiTone(659.25);
           if (state.level >= 3) {
             // Victory fanfare chord after Amphitheater Master Circuit
             setTimeout(() => MenuUI.playUiTone(523.25), 0);
@@ -1973,10 +1998,24 @@
         }
       });
 
-      // Level selection buttons
+      // Load saved unlocked level progress
+      try {
+        const saved = Number(localStorage.getItem("mpc_unlocked_level"));
+        if (saved >= 1 && saved <= CONFIG.MAX_LEVEL) {
+          state.unlockedLevel = saved;
+        }
+      } catch {
+        // Ignore storage errors
+      }
+
+      // Level selection buttons (locked until previous level is completed)
       MenuUI.els.levelGrid.querySelectorAll(".level-btn").forEach((btn) => {
         btn.addEventListener("click", () => {
           const level = Number(btn.dataset.level) || 1;
+          if (level > state.unlockedLevel) {
+            MenuUI.playUiTone(196.0);
+            return;
+          }
           state.selectedLevel = level;
           MenuUI.els.selectedLevelLabel.textContent = String(level);
           MenuUI.els.levelGrid.querySelectorAll(".level-btn").forEach((b) => {
@@ -1985,6 +2024,8 @@
           MenuUI.playUiTone(261.63 + level * 55);
         });
       });
+
+      MenuUI.syncLevelLocks();
 
       // Sound toggle & volume slider
       MenuUI.els.btnToggleMute.addEventListener("click", () => {
@@ -2027,6 +2068,17 @@
     syncVisibility() {
       if (!MenuUI.els.overlay) return;
       MenuUI.els.overlay.classList.toggle("hidden", state.mode !== GAME_STATE.MENU);
+    },
+
+    syncLevelLocks() {
+      if (!MenuUI.els.levelGrid) return;
+      MenuUI.els.levelGrid.querySelectorAll(".level-btn").forEach((btn) => {
+        const level = Number(btn.dataset.level) || 1;
+        const locked = level > state.unlockedLevel;
+        btn.disabled = locked;
+        btn.classList.toggle("locked", locked);
+        btn.title = locked ? `Complete Level ${level - 1} to unlock` : `Start Level ${level}`;
+      });
     },
 
     playUiTone(freq) {
